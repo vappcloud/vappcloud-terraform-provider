@@ -1,6 +1,6 @@
 # Contributing
 
-Use a feature branch and keep changes focused. Install Go 1.25, Terraform and
+Use a feature branch and keep changes focused. Install Go 1.26, Terraform and
 OpenTofu, then run:
 
 ```shell

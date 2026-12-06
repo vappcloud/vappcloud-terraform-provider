@@ -1,0 +1,1 @@
+Use the current master branch for CI and Go 1.26.11 for verification and release builds. Upgrade golang.org/x/net to v0.60.0 and its required dependency cohort to address reachable HTTP/2 vulnerabilities; source builds now require Go 1.26 or newer.
