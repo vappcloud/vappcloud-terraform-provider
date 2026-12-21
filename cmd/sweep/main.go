@@ -31,7 +31,7 @@ func main() {
 	}
 	apiURL := os.Getenv("VAPPCLOUD_API_URL")
 	if apiURL == "" {
-		apiURL = "https://api.4lock.net"
+		apiURL = "https://api.vappcloud.ai"
 	}
 	api, err := client.NewWithConfig(client.Config{
 		BaseURL:              apiURL,

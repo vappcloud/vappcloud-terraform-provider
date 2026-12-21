@@ -34,7 +34,7 @@ Use one short-lived role credential source:
 The provider re-reads web identity tokens when refreshing and signs every API
 request with SigV4. Credentials are never written to Terraform state. Set
 `VAPPCLOUD_SESSION_NAME` for web-identity audit records and optionally set
-`VAPPCLOUD_API_URL` to override `https://api.4lock.net`.
+`VAPPCLOUD_API_URL` to override `https://api.vappcloud.ai`.
 
 IAM policy evaluation is deny-first. Human and federated identities can assume
 only roles allowed by both their identity policies and each role's trust

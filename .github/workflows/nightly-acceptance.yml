@@ -13,21 +13,36 @@ jobs:
   real-api:
     if: github.repository_owner == 'vappcloud'
     runs-on: ubuntu-latest
+    # Each target is a GitHub Environment ("staging", "production") holding the
+    # VAPPCLOUD_ACCEPTANCE_* variables for that platform. Staging runs the full
+    # engine matrix; production runs a smoke pair after promotion.
+    environment: ${{ matrix.target }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - engine: terraform
-            version: 1.15.8
-          - engine: terraform
-            version: 1.12.2
-          - engine: terraform
-            version: 1.11.4
-          - engine: tofu
-            version: 1.12.5
-          - engine: tofu
-            version: 1.11.13
+          - { target: staging, engine: terraform, version: 1.15.8 }
+          - { target: staging, engine: terraform, version: 1.12.2 }
+          - { target: staging, engine: terraform, version: 1.11.4 }
+          - { target: staging, engine: tofu, version: 1.12.5 }
+          - { target: staging, engine: tofu, version: 1.11.13 }
+          - { target: production, engine: terraform, version: 1.15.8 }
+          - { target: production, engine: tofu, version: 1.12.5 }
     steps:
+      - name: Require configured ${{ matrix.target }} environment
+        env:
+          VAPPCLOUD_API_URL: ${{ vars.VAPPCLOUD_ACCEPTANCE_API_URL }}
+          VAPPCLOUD_ROLE_ARN: ${{ vars.VAPPCLOUD_ACCEPTANCE_ROLE_ARN }}
+          VAPPCLOUD_REAL_ACCOUNT_ID: ${{ vars.VAPPCLOUD_ACCEPTANCE_ACCOUNT_ID }}
+        run: |
+          missing=""
+          for name in VAPPCLOUD_API_URL VAPPCLOUD_ROLE_ARN VAPPCLOUD_REAL_ACCOUNT_ID; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::GitHub Environment '${{ matrix.target }}' is missing VAPPCLOUD_ACCEPTANCE_* variables for:$missing"
+            exit 1
+          fi
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
@@ -54,7 +69,7 @@ jobs:
             const tokenFile = path.join(process.env.RUNNER_TEMP, 'vappcloud-web-identity-token');
             fs.writeFileSync(tokenFile, token, { mode: 0o600, flag: 'w' });
             core.exportVariable('VAPPCLOUD_WEB_IDENTITY_TOKEN_FILE', tokenFile);
-      - name: Real API project lifecycle (${{ matrix.engine }} ${{ matrix.version }})
+      - name: Real API lifecycle (${{ matrix.target }}, ${{ matrix.engine }} ${{ matrix.version }})
         env:
           TF_ACC: "1"
           TF_ACC_PROVIDER_HOST: ${{ matrix.engine == 'tofu' && 'registry.opentofu.org' || 'registry.terraform.io' }}
@@ -62,10 +77,10 @@ jobs:
           VAPPCLOUD_REAL_ACC: "1"
           VAPPCLOUD_ROLE_ARN: ${{ vars.VAPPCLOUD_ACCEPTANCE_ROLE_ARN }}
           VAPPCLOUD_API_URL: ${{ vars.VAPPCLOUD_ACCEPTANCE_API_URL }}
-          VAPPCLOUD_REAL_PROJECT_ID: ${{ vars.VAPPCLOUD_ACCEPTANCE_PROJECT_ID }}
+          VAPPCLOUD_REAL_ACCOUNT_ID: ${{ vars.VAPPCLOUD_ACCEPTANCE_ACCOUNT_ID }}
           VAPPCLOUD_REAL_DEVICE_ID: ${{ vars.VAPPCLOUD_ACCEPTANCE_DEVICE_ID }}
           VAPPCLOUD_REAL_ACC_VMM_ID: ${{ vars.VAPPCLOUD_ACCEPTANCE_VMM_ID }}
-          VAPPCLOUD_ACCEPTANCE_SUFFIX: ${{ matrix.engine }}-${{ matrix.version }}-${{ github.run_attempt }}
+          VAPPCLOUD_ACCEPTANCE_SUFFIX: ${{ matrix.target }}-${{ matrix.engine }}-${{ matrix.version }}-${{ github.run_attempt }}
         run: |
           TF_ACC_TERRAFORM_PATH="$(command -v '${{ matrix.engine }}')" \
             go test -v -timeout 20m ./internal/provider -run '^TestAccReal'

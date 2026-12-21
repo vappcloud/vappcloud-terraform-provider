@@ -1,6 +1,13 @@
 # Contributing
 
-Use a feature branch and keep changes focused. Install Go 1.26, Terraform and
+Branch from `staging` and open pull requests against `staging`; `master`
+only receives promotions from `staging`. See
+[`contributing/environments.md`](contributing/environments.md) for the
+local → staging → production flow and
+[`contributing/new-resource-checklist.md`](contributing/new-resource-checklist.md)
+before adding a resource.
+
+Keep changes focused. Install Go 1.26, Terraform and
 OpenTofu, then run:
 
 ```shell
