@@ -64,6 +64,7 @@ func (m *Mutation[T]) UnmarshalJSON(data []byte) error {
 
 type Account struct {
 	ID              string    `json:"id"`
+	NumericID       int64     `json:"numericId,omitempty"`
 	Name            string    `json:"name"`
 	Description     string    `json:"description,omitempty"`
 	ResourceVersion Version   `json:"resourceVersion"`
@@ -228,4 +229,59 @@ type IAMGroup struct {
 
 type IAMGroupMembers struct {
 	PrincipalIDs []string `json:"principalIds"`
+}
+
+// NamedCIDR is a reusable, account-scoped set of IPv4 CIDRs that security
+// group rules can reference as a peer.
+type NamedCIDR struct {
+	ID        string   `json:"id"`
+	AccountID int64    `json:"accountId"`
+	Name      string   `json:"name"`
+	CIDRs     []string `json:"cidrs"`
+	Revision  Version  `json:"revision"`
+}
+
+type NamedCIDRList struct {
+	NamedCIDRs []NamedCIDR `json:"namedCidrs"`
+}
+
+type SecurityGroupRule struct {
+	ID              string  `json:"id"`
+	SecurityGroupID string  `json:"securityGroupId"`
+	Direction       string  `json:"direction"`
+	Protocol        string  `json:"protocol"`
+	FromPort        int64   `json:"fromPort"`
+	ToPort          int64   `json:"toPort"`
+	PeerType        string  `json:"peerType"`
+	PeerID          string  `json:"peerId"`
+	PeerCIDR        string  `json:"peerCidr"`
+	Description     string  `json:"description"`
+	Revision        Version `json:"revision"`
+}
+
+type SecurityGroup struct {
+	ID          string              `json:"id"`
+	AccountID   int64               `json:"accountId"`
+	Name        string              `json:"name"`
+	Description string              `json:"description"`
+	IsDefault   bool                `json:"isDefault"`
+	Revision    Version             `json:"revision"`
+	Rules       []SecurityGroupRule `json:"rules"`
+}
+
+type SecurityGroupList struct {
+	SecurityGroups []SecurityGroup `json:"securityGroups"`
+}
+
+type SecurityGroupAttachment struct {
+	ID              string  `json:"id"`
+	SecurityGroupID string  `json:"securityGroupId"`
+	TargetType      string  `json:"targetType"`
+	TargetID        string  `json:"targetId"`
+	VMMID           string  `json:"vmmId"`
+	Revision        Version `json:"revision"`
+}
+
+type SecurityGroupAttachmentList struct {
+	Attachments []SecurityGroupAttachment `json:"attachments"`
 }
