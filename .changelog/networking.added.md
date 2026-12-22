@@ -1,0 +1,1 @@
+New networking resources: `vappcloud_named_cidr`, `vappcloud_security_group` (typed `rule` blocks with CIDR, named CIDR, security group, zone or label peers; rules are added before old ones are removed) and `vappcloud_security_group_attachment` (VMM or application instance targets). They require the API to return `numericId` on `/v1/accounts`.

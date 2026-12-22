@@ -1,0 +1,1 @@
+terraform import vappcloud_security_group_attachment.web acc_example/security_group_id/attachment_id

@@ -1,0 +1,1 @@
+terraform import vappcloud_named_cidr.office acc_example/named_cidr_id
