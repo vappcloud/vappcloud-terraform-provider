@@ -3,12 +3,12 @@
 page_title: "vappcloud_iam_policy Resource - VAppCloud"
 subcategory: "Managed Resources"
 description: |-
-  A customer-managed VAppCloud IAM policy. Updating document creates and activates an immutable policy version.
+  A customer-managed VAppCloud IAM policy. Changing a statement creates and activates an immutable policy version.
 ---
 
 # vappcloud_iam_policy (Resource)
 
-A customer-managed VAppCloud IAM policy. Updating `document` creates and activates an immutable policy version.
+A customer-managed VAppCloud IAM policy. Changing a `statement` creates and activates an immutable policy version.
 
 ## Example Usage
 
@@ -16,14 +16,18 @@ A customer-managed VAppCloud IAM policy. Updating `document` creates and activat
 resource "vappcloud_iam_policy" "readonly_vmm" {
   name        = "readonly-vmm"
   description = "Allow operators to inspect VMM state"
-  document = jsonencode({
-    Version = "2026-08-01"
-    Statement = [{
-      Effect   = "Allow"
-      Action   = ["vmm:Get", "vmm:List"]
-      Resource = "*"
-    }]
-  })
+
+  statement {
+    actions   = ["vmm:GetVm", "vmm:ListVms"]
+    resources = ["*"]
+  }
+
+  # Explicit denies override every allow.
+  statement {
+    effect    = "Deny"
+    actions   = ["vmm:DeleteVm"]
+    resources = ["*"]
+  }
 }
 ```
 
@@ -32,12 +36,12 @@ resource "vappcloud_iam_policy" "readonly_vmm" {
 
 ### Required
 
-- `document` (String) IAM policy JSON using Version `2026-08-01`. Semantic JSON equality suppresses formatting-only changes.
 - `name` (String) Policy name, unique within the organization.
 
 ### Optional
 
 - `description` (String) Policy description. Changing it replaces the policy because the API keeps policy metadata immutable.
+- `statement` (Block List) Policy statement. At least one is required. (see [below for nested schema](#nestedblock--statement))
 
 ### Read-Only
 
@@ -47,6 +51,29 @@ resource "vappcloud_iam_policy" "readonly_vmm" {
 - `id` (String) Opaque public resource identifier.
 - `managed` (Boolean) Whether the policy is platform-managed. Terraform-created policies are always customer-managed.
 - `updated_at` (String) Last update timestamp in RFC3339 format.
+
+<a id="nestedblock--statement"></a>
+### Nested Schema for `statement`
+
+Required:
+
+- `actions` (Set of String) Actions the statement covers.
+- `resources` (Set of String) Resource ARNs or ARN patterns the statement applies to.
+
+Optional:
+
+- `condition` (Block Set) Condition that must hold for the statement to apply. All conditions must match. (see [below for nested schema](#nestedblock--statement--condition))
+- `effect` (String) `Allow` (default) or `Deny`. An explicit deny overrides every allow.
+- `sid` (String) Statement identifier, 1-128 alphanumeric characters, unique within the document.
+
+<a id="nestedblock--statement--condition"></a>
+### Nested Schema for `statement.condition`
+
+Required:
+
+- `key` (String) Condition key, for example `vapp:accountId`, `vapp:WebIdentitySubject` or `vapp:WebIdentityClaim/repository_id`.
+- `operator` (String) One of `StringEquals`, `StringNotEquals`, `StringLike`, `IpAddress`, `DateLessThan`, `Bool`.
+- `values` (Set of String) Accepted values. Use `"true"` / `"false"` with the `Bool` operator.
 
 ## Import
 

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -126,21 +127,27 @@ func (a *iamRoleAPI) policyIDs(id string) []string {
 func TestAccIAMRoleResource(t *testing.T) {
 	server, api := newIAMRoleServer(t)
 	defer server.Close()
-	trust := `jsonencode({
-    Version = "2026-08-01"
-    Statement = [{
-      Effect    = "Allow"
-      Action    = "sts:AssumeRoleWithWebIdentity"
-      Principal = "arn:vapp:iam::42:oidc-provider/token.actions.githubusercontent.com"
-      Condition = {
-        StringEquals = {
-          "vapp:WebIdentityAudience"            = "sts.vappcloud.com"
-          "vapp:WebIdentityClaim/repository_id" = "7654321"
-          "vapp:WebIdentityClaim/ref"           = %q
-        }
-      }
-    }]
-  })`
+	trust := `
+  trust_statement {
+    actions    = ["sts:AssumeRoleWithWebIdentity"]
+    principals = ["arn:vapp:iam::42:oidc-provider/token.actions.githubusercontent.com"]
+
+    condition {
+      operator = "StringEquals"
+      key      = "vapp:WebIdentityAudience"
+      values   = ["sts.vappcloud.com"]
+    }
+    condition {
+      operator = "StringEquals"
+      key      = "vapp:WebIdentityClaim/repository_id"
+      values   = ["7654321"]
+    }
+    condition {
+      operator = "StringEquals"
+      key      = "vapp:WebIdentityClaim/ref"
+      values   = [%q]
+    }
+  }`
 	config := func(description, ref, policyIDs string) string {
 		return fmt.Sprintf(`
 %s
@@ -149,7 +156,7 @@ resource "vappcloud_iam_role" "ci" {
   account_id         = "acc_release"
   name               = "GitHub Release"
   description        = %q
-  assume_role_policy = %s
+  %s
   %s
 }
 `, acceptanceProviderBlock(server.URL), description, fmt.Sprintf(trust, ref), policyIDs)
@@ -224,5 +231,34 @@ resource "vappcloud_iam_role" "ci" {
 				ImportStateVerify: true,
 			},
 		},
+	})
+}
+
+func TestAccIAMRoleRejectsUnpinnedWebIdentityTrust(t *testing.T) {
+	server, _ := newIAMRoleServer(t)
+	defer server.Close()
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: providerFactories(),
+		Steps: []resource.TestStep{{
+			PlanOnly: true,
+			Config: acceptanceProviderBlock(server.URL) + `
+resource "vappcloud_iam_role" "open" {
+  account_id = "acc_release"
+  name       = "Open"
+
+  trust_statement {
+    actions    = ["sts:AssumeRoleWithWebIdentity"]
+    principals = ["arn:vapp:iam::42:oidc-provider/token.actions.githubusercontent.com"]
+
+    condition {
+      operator = "StringEquals"
+      key      = "vapp:WebIdentityAudience"
+      values   = ["sts.vappcloud.com"]
+    }
+  }
+}
+`,
+			ExpectError: regexp.MustCompile(`Web identity trust must pin the workload`),
+		}},
 	})
 }

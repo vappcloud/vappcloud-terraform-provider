@@ -24,16 +24,16 @@ import (
 type iamRoleResource struct{ resourceBase }
 
 type iamRoleResourceModel struct {
-	ID                 types.String `tfsdk:"id"`
-	AccountID          types.String `tfsdk:"account_id"`
-	Name               types.String `tfsdk:"name"`
-	RoleName           types.String `tfsdk:"role_name"`
-	Description        types.String `tfsdk:"description"`
-	AssumeRolePolicy   types.String `tfsdk:"assume_role_policy"`
-	AssignmentScope    types.String `tfsdk:"assignment_scope"`
-	MaxSessionDuration types.Int64  `tfsdk:"max_session_duration"`
-	PolicyIDs          types.Set    `tfsdk:"policy_ids"`
-	ARN                types.String `tfsdk:"arn"`
+	ID                 types.String             `tfsdk:"id"`
+	AccountID          types.String             `tfsdk:"account_id"`
+	Name               types.String             `tfsdk:"name"`
+	RoleName           types.String             `tfsdk:"role_name"`
+	Description        types.String             `tfsdk:"description"`
+	TrustStatements    []iamTrustStatementModel `tfsdk:"trust_statement"`
+	AssignmentScope    types.String             `tfsdk:"assignment_scope"`
+	MaxSessionDuration types.Int64              `tfsdk:"max_session_duration"`
+	PolicyIDs          types.Set                `tfsdk:"policy_ids"`
+	ARN                types.String             `tfsdk:"arn"`
 }
 
 func NewIAMRoleResource() resource.Resource { return &iamRoleResource{} }
@@ -63,16 +63,6 @@ func (r *iamRoleResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 				MarkdownDescription: "Role description (up to 255 characters).",
 				Validators:          []validator.String{stringvalidator.LengthAtMost(255)},
 			},
-			"assume_role_policy": schema.StringAttribute{
-				Required: true,
-				MarkdownDescription: "Trust policy JSON (Version `2026-08-01`). Semantic JSON equality suppresses " +
-					"formatting-only changes. A web-identity `Allow` must name an exact `oidc-provider` principal " +
-					"and pin the workload (`vapp:WebIdentitySubject`, `vapp:WebIdentityClaim/repository_id` or " +
-					"`vapp:WebIdentityClaim/repository_owner_id`). Changing the trust revokes the role's live " +
-					"web-identity sessions.",
-				PlanModifiers: []planmodifier.String{normalizedJSONPlanModifier{}},
-				Validators:    []validator.String{iamPolicyDocumentValidator{}},
-			},
 			"assignment_scope": schema.StringAttribute{
 				Optional: true, Computed: true,
 				MarkdownDescription: "Who can use the role: `users` (people and web-identity workloads), `vmms`, " +
@@ -94,7 +84,25 @@ func (r *iamRoleResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 			},
 			"arn": immutableComputedString("Role ARN, used as `role_arn` / `VAPPCLOUD_ROLE_ARN`."),
 		},
+		Blocks: map[string]schema.Block{
+			"trust_statement": iamStatementBlock(iamTrustDocument,
+				"Trust policy statement: who may assume the role. At least one is required. A web-identity "+
+					"`Allow` must name an exact `oidc-provider` principal and pin the workload with a `StringEquals` "+
+					"condition on `vapp:WebIdentityClaim/repository_id`, `vapp:WebIdentityClaim/repository_owner_id` "+
+					"or `vapp:WebIdentitySubject` (or a `StringLike` subject `repo:<owner>/...`). Changing the trust "+
+					"revokes the role's live web-identity sessions.", nil),
+		},
 	}
+}
+
+func (r *iamRoleResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
+	var config iamRoleResourceModel
+	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	statements := trustStatementsFromModel(ctx, config.TrustStatements, &resp.Diagnostics)
+	validateIAMStatements(iamTrustDocument, "trust_statement", statements, &resp.Diagnostics)
 }
 
 func (r *iamRoleResource) IdentitySchema(_ context.Context, _ resource.IdentitySchemaRequest, resp *resource.IdentitySchemaResponse) {
@@ -107,9 +115,9 @@ func (r *iamRoleResource) Create(ctx context.Context, req resource.CreateRequest
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	trust, err := normalizeIAMJSON(plan.AssumeRolePolicy.ValueString(), true)
+	trust, err := renderIAMDocument(iamTrustDocument, trustStatementsFromModel(ctx, plan.TrustStatements, &resp.Diagnostics))
 	if err != nil {
-		resp.Diagnostics.AddAttributeError(path.Root("assume_role_policy"), "Invalid trust policy", err.Error())
+		resp.Diagnostics.AddAttributeError(path.Root("trust_statement"), "Invalid trust policy", err.Error())
 		return
 	}
 	policyIDs := []string{}
@@ -175,9 +183,9 @@ func (r *iamRoleResource) Update(ctx context.Context, req resource.UpdateRequest
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	trust, err := normalizeIAMJSON(plan.AssumeRolePolicy.ValueString(), true)
+	trust, err := renderIAMDocument(iamTrustDocument, trustStatementsFromModel(ctx, plan.TrustStatements, &resp.Diagnostics))
 	if err != nil {
-		resp.Diagnostics.AddAttributeError(path.Root("assume_role_policy"), "Invalid trust policy", err.Error())
+		resp.Diagnostics.AddAttributeError(path.Root("trust_statement"), "Invalid trust policy", err.Error())
 		return
 	}
 	id := state.ID.ValueString()
@@ -282,10 +290,11 @@ func iamRoleToState(ctx context.Context, role client.IAMRole, state *iamRoleReso
 	} else {
 		state.Description = types.StringValue(role.Description)
 	}
-	if trust, err := normalizeIAMJSON(role.AssumeRolePolicyJSON, true); err == nil {
-		state.AssumeRolePolicy = types.StringValue(trust)
+	statements, err := parseIAMDocument(iamTrustDocument, role.AssumeRolePolicyJSON)
+	if err != nil {
+		diagnostics.AddError("Unable to read IAM role trust policy", err.Error())
 	} else {
-		state.AssumeRolePolicy = types.StringValue(role.AssumeRolePolicyJSON)
+		state.TrustStatements = trustStatementModels(ctx, statements, diagnostics)
 	}
 	state.AssignmentScope = types.StringValue(role.AssignmentScope)
 	state.MaxSessionDuration = types.Int64Value(role.MaxSessionDuration)

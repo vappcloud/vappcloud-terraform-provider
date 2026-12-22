@@ -284,27 +284,28 @@ func TestAccIAMResources(t *testing.T) {
 resource "vappcloud_iam_policy" "operator" {
   name        = "TerraformOperator"
   description = "Managed by Terraform"
-  document = jsonencode({
-    Version = "2026-08-01"
-    Statement = [{
-      Effect   = "Allow"
-      Action   = [%q]
-      Resource = "*"
-    }]
-  })
+
+  statement {
+    actions   = [%q]
+    resources = ["*"]
+  }
 }
 
 resource "vappcloud_iam_policy_version" "audit" {
   policy_id     = vappcloud_iam_policy.operator.id
   set_as_default = false
-  document = jsonencode({
-    Version = "2026-08-01"
-    Statement = [{
-      Effect   = "Deny"
-      Action   = ["vmm:DeleteVm"]
-      Resource = "*"
-    }]
-  })
+
+  statement {
+    effect    = "Deny"
+    actions   = ["vmm:DeleteVm"]
+    resources = ["*"]
+
+    condition {
+      operator = "StringEquals"
+      key      = "vapp:accountId"
+      values   = ["7"]
+    }
+  }
 }
 
 resource "vappcloud_iam_group" "operators" {

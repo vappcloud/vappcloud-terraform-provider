@@ -16,14 +16,17 @@ An immutable version of a customer-managed IAM policy. A policy may retain at mo
 resource "vappcloud_iam_policy_version" "candidate" {
   policy_id      = vappcloud_iam_policy.readonly_vmm.id
   set_as_default = false
-  document = jsonencode({
-    Version = "2026-08-01"
-    Statement = [{
-      Effect   = "Allow"
-      Action   = ["vmm:Get", "vmm:List", "vmm:Metrics"]
-      Resource = "*"
-    }]
-  })
+
+  statement {
+    actions   = ["vmm:GetVm", "vmm:ListVms", "vmm:ListSessions"]
+    resources = ["*"]
+
+    condition {
+      operator = "StringEquals"
+      key      = "vapp:accountId"
+      values   = ["7"]
+    }
+  }
 }
 ```
 
@@ -32,12 +35,12 @@ resource "vappcloud_iam_policy_version" "candidate" {
 
 ### Required
 
-- `document` (String) IAM policy JSON using Version `2026-08-01`. Changing it replaces this immutable version.
 - `policy_id` (String) Owning customer-managed policy ID.
 
 ### Optional
 
 - `set_as_default` (Boolean) Promote this version on create or update. Setting false does not demote an active version; promote another version first.
+- `statement` (Block List) Policy statement. At least one is required. Changing any statement replaces this immutable version. (see [below for nested schema](#nestedblock--statement))
 
 ### Read-Only
 
@@ -45,6 +48,29 @@ resource "vappcloud_iam_policy_version" "candidate" {
 - `id` (String) Opaque public resource identifier.
 - `is_default` (Boolean) Whether this is currently the policy default.
 - `version` (String) Server-assigned immutable version such as `v2`.
+
+<a id="nestedblock--statement"></a>
+### Nested Schema for `statement`
+
+Required:
+
+- `actions` (Set of String) Actions the statement covers.
+- `resources` (Set of String) Resource ARNs or ARN patterns the statement applies to.
+
+Optional:
+
+- `condition` (Block Set) Condition that must hold for the statement to apply. All conditions must match. (see [below for nested schema](#nestedblock--statement--condition))
+- `effect` (String) `Allow` (default) or `Deny`. An explicit deny overrides every allow.
+- `sid` (String) Statement identifier, 1-128 alphanumeric characters, unique within the document.
+
+<a id="nestedblock--statement--condition"></a>
+### Nested Schema for `statement.condition`
+
+Required:
+
+- `key` (String) Condition key, for example `vapp:accountId`, `vapp:WebIdentitySubject` or `vapp:WebIdentityClaim/repository_id`.
+- `operator` (String) One of `StringEquals`, `StringNotEquals`, `StringLike`, `IpAddress`, `DateLessThan`, `Bool`.
+- `values` (Set of String) Accepted values. Use `"true"` / `"false"` with the `Bool` operator.
 
 ## Import
 

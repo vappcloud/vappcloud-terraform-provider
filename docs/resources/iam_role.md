@@ -23,25 +23,31 @@ resource "vappcloud_iam_role" "github_deploy" {
   account_id  = "acc_example"
   name        = "GitHub Deploy"
   description = "Assumed by the main-branch deploy workflow"
+  policy_ids  = [vappcloud_iam_policy.deploy.id]
 
-  assume_role_policy = jsonencode({
-    Version = "2026-08-01"
-    Statement = [{
-      Effect    = "Allow"
-      Action    = "sts:AssumeRoleWithWebIdentity"
-      Principal = "arn:vapp:iam::123:oidc-provider/token.actions.githubusercontent.com"
-      Condition = {
-        StringEquals = {
-          "vapp:WebIdentityAudience"                  = "sts.vappcloud.com"
-          "vapp:WebIdentityClaim/repository_id"       = "123456789"
-          "vapp:WebIdentityClaim/repository_owner_id" = "987654321"
-          "vapp:WebIdentityClaim/ref"                 = "refs/heads/main"
-        }
-      }
-    }]
-  })
+  trust_statement {
+    actions    = ["sts:AssumeRoleWithWebIdentity"]
+    principals = ["arn:vapp:iam::123:oidc-provider/token.actions.githubusercontent.com"]
 
-  policy_ids = [vappcloud_iam_policy.deploy.id]
+    condition {
+      operator = "StringEquals"
+      key      = "vapp:WebIdentityAudience"
+      values   = ["sts.vappcloud.com"]
+    }
+
+    # Pin the workload with immutable numeric IDs; names can be renamed.
+    condition {
+      operator = "StringEquals"
+      key      = "vapp:WebIdentityClaim/repository_id"
+      values   = ["123456789"]
+    }
+
+    condition {
+      operator = "StringEquals"
+      key      = "vapp:WebIdentityClaim/ref"
+      values   = ["refs/heads/main"]
+    }
+  }
 }
 ```
 
@@ -51,7 +57,6 @@ resource "vappcloud_iam_role" "github_deploy" {
 ### Required
 
 - `account_id` (String) Owning account ID (for example `acc_...`). Changing it replaces the role.
-- `assume_role_policy` (String) Trust policy JSON (Version `2026-08-01`). Semantic JSON equality suppresses formatting-only changes. A web-identity `Allow` must name an exact `oidc-provider` principal and pin the workload (`vapp:WebIdentitySubject`, `vapp:WebIdentityClaim/repository_id` or `vapp:WebIdentityClaim/repository_owner_id`). Changing the trust revokes the role's live web-identity sessions.
 - `name` (String) Display name, unique within the account.
 
 ### Optional
@@ -60,12 +65,36 @@ resource "vappcloud_iam_role" "github_deploy" {
 - `description` (String) Role description (up to 255 characters).
 - `max_session_duration` (Number) Maximum session duration in seconds (900-43200).
 - `policy_ids` (Set of String) Complete set of IAM policy IDs attached to the role. When set, Terraform manages the full set. When omitted, attachments made elsewhere are preserved.
+- `trust_statement` (Block List) Trust policy statement: who may assume the role. At least one is required. A web-identity `Allow` must name an exact `oidc-provider` principal and pin the workload with a `StringEquals` condition on `vapp:WebIdentityClaim/repository_id`, `vapp:WebIdentityClaim/repository_owner_id` or `vapp:WebIdentitySubject` (or a `StringLike` subject `repo:<owner>/...`). Changing the trust revokes the role's live web-identity sessions. (see [below for nested schema](#nestedblock--trust_statement))
 
 ### Read-Only
 
 - `arn` (String) Role ARN, used as `role_arn` / `VAPPCLOUD_ROLE_ARN`.
 - `id` (String) Opaque public resource identifier.
 - `role_name` (String) Immutable role identifier used in the ARN.
+
+<a id="nestedblock--trust_statement"></a>
+### Nested Schema for `trust_statement`
+
+Required:
+
+- `actions` (Set of String) Actions the statement covers.
+- `principals` (Set of String) Principal ARNs allowed to assume the role (for example an `oidc-provider` ARN).
+
+Optional:
+
+- `condition` (Block Set) Condition that must hold for the statement to apply. All conditions must match. (see [below for nested schema](#nestedblock--trust_statement--condition))
+- `effect` (String) `Allow` (default) or `Deny`. An explicit deny overrides every allow.
+- `sid` (String) Statement identifier, 1-128 alphanumeric characters, unique within the document.
+
+<a id="nestedblock--trust_statement--condition"></a>
+### Nested Schema for `trust_statement.condition`
+
+Required:
+
+- `key` (String) Condition key, for example `vapp:accountId`, `vapp:WebIdentitySubject` or `vapp:WebIdentityClaim/repository_id`.
+- `operator` (String) One of `StringEquals`, `StringNotEquals`, `StringLike`, `IpAddress`, `DateLessThan`, `Bool`.
+- `values` (Set of String) Accepted values. Use `"true"` / `"false"` with the `Bool` operator.
 
 ## Import
 

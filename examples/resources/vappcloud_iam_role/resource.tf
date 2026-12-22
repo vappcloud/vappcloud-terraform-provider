@@ -5,23 +5,29 @@ resource "vappcloud_iam_role" "github_deploy" {
   account_id  = "acc_example"
   name        = "GitHub Deploy"
   description = "Assumed by the main-branch deploy workflow"
+  policy_ids  = [vappcloud_iam_policy.deploy.id]
 
-  assume_role_policy = jsonencode({
-    Version = "2026-08-01"
-    Statement = [{
-      Effect    = "Allow"
-      Action    = "sts:AssumeRoleWithWebIdentity"
-      Principal = "arn:vapp:iam::123:oidc-provider/token.actions.githubusercontent.com"
-      Condition = {
-        StringEquals = {
-          "vapp:WebIdentityAudience"                  = "sts.vappcloud.com"
-          "vapp:WebIdentityClaim/repository_id"       = "123456789"
-          "vapp:WebIdentityClaim/repository_owner_id" = "987654321"
-          "vapp:WebIdentityClaim/ref"                 = "refs/heads/main"
-        }
-      }
-    }]
-  })
+  trust_statement {
+    actions    = ["sts:AssumeRoleWithWebIdentity"]
+    principals = ["arn:vapp:iam::123:oidc-provider/token.actions.githubusercontent.com"]
 
-  policy_ids = [vappcloud_iam_policy.deploy.id]
+    condition {
+      operator = "StringEquals"
+      key      = "vapp:WebIdentityAudience"
+      values   = ["sts.vappcloud.com"]
+    }
+
+    # Pin the workload with immutable numeric IDs; names can be renamed.
+    condition {
+      operator = "StringEquals"
+      key      = "vapp:WebIdentityClaim/repository_id"
+      values   = ["123456789"]
+    }
+
+    condition {
+      operator = "StringEquals"
+      key      = "vapp:WebIdentityClaim/ref"
+      values   = ["refs/heads/main"]
+    }
+  }
 }
