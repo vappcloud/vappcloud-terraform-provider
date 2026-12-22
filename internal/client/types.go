@@ -285,3 +285,18 @@ type SecurityGroupAttachment struct {
 type SecurityGroupAttachmentList struct {
 	Attachments []SecurityGroupAttachment `json:"attachments"`
 }
+
+// CloudConnection is an organization-scoped cloud provider connection. The
+// provider API token is write-only and never returned.
+type CloudConnection struct {
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	Provider      string `json:"provider"`
+	State         string `json:"state"`
+	StateReason   string `json:"stateReason"`
+	ProjectUUID   string `json:"projectUuid"`
+	DefaultRegion string `json:"defaultRegion"`
+	AuthMethod    string `json:"authMethod"`
+	CreatedAt     string `json:"createdAt"`
+	UpdatedAt     string `json:"updatedAt"`
+}
