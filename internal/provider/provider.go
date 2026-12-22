@@ -304,6 +304,7 @@ func (p *vappcloudProvider) Resources(_ context.Context) []func() resource.Resou
 		NewIAMGroupResource,
 		NewIAMRoleResource,
 		NewNamedCIDRResource,
+		NewCloudConnectionResource,
 		NewSecurityGroupResource,
 		NewSecurityGroupAttachmentResource,
 	}
