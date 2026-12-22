@@ -80,8 +80,25 @@ func findNamedCIDR(ctx context.Context, c *client.Client, account int64, id stri
 	return client.NamedCIDR{}, false, nil
 }
 
+func findCIDRPool(ctx context.Context, c *client.Client, account int64, id string) (client.CIDRPool, bool, error) {
+	var out client.CIDRPoolList
+	if err := c.Do(ctx, http.MethodGet, networkingPath("/networking/cidr-pools", account, nil), nil, &out, ""); err != nil {
+		return client.CIDRPool{}, false, err
+	}
+	for _, item := range out.Pools {
+		if item.ID == id {
+			return item, true, nil
+		}
+	}
+	return client.CIDRPool{}, false, nil
+}
+
 // Proto enum names on the wire, short lowercase names in HCL.
 var (
+	poolPurposes = map[string]string{
+		"vmm": "CIDR_POOL_PURPOSE_VMM", "vapp_endpoint": "CIDR_POOL_PURPOSE_VAPP_ENDPOINT",
+		"vapp_service": "CIDR_POOL_PURPOSE_VAPP_SERVICE",
+	}
 	ruleDirections = map[string]string{"ingress": "SECURITY_RULE_DIRECTION_INGRESS", "egress": "SECURITY_RULE_DIRECTION_EGRESS"}
 	ruleProtocols  = map[string]string{
 		"all": "SECURITY_RULE_PROTOCOL_ALL", "tcp": "SECURITY_RULE_PROTOCOL_TCP",

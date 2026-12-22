@@ -238,10 +238,13 @@ func completeMutation[T any](
 	if !ok || diagnostics.HasError() {
 		return false
 	}
-	if resourceID(result.Resource) != "" {
-		return true
+	// Always re-read after the operation completes: an inline resource is the
+	// snapshot taken when the mutation was accepted (for example state
+	// "creating" with no default VMM yet), not the finished result.
+	id := resourceID(result.Resource)
+	if id == "" {
+		id = completed.ResourceID
 	}
-	id := completed.ResourceID
 	if id == "" {
 		id = result.Operation.ResourceID
 	}

@@ -1,0 +1,1 @@
+Asynchronous resources (`vappcloud_compute_instance`, `vappcloud_vmm`, `vappcloud_application_instance`, `vappcloud_device`) now re-read the resource after their operation completes. Previously the snapshot from the create response was stored, so state could keep `state = "creating"` and an empty `default_vmm_id`.

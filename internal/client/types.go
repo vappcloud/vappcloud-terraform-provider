@@ -300,3 +300,24 @@ type CloudConnection struct {
 	CreatedAt     string `json:"createdAt"`
 	UpdatedAt     string `json:"updatedAt"`
 }
+
+// CIDRPool is an account-scoped IPv4 address pool. Devices, VMMs and vApps
+// draw their addresses from the default pool of each purpose.
+type CIDRPool struct {
+	ID               string   `json:"id"`
+	AccountID        int64    `json:"accountId"`
+	Name             string   `json:"name"`
+	Purpose          string   `json:"purpose"`
+	CIDR             string   `json:"cidr"`
+	AllocationPrefix int64    `json:"allocationPrefix"`
+	IsDefault        bool     `json:"isDefault"`
+	ZoneBlockPrefix  int64    `json:"zoneBlockPrefix"`
+	AllocationCount  Version  `json:"allocationCount"`
+	Capacity         Version  `json:"capacity"`
+	Revision         Version  `json:"revision"`
+	Ranges           []string `json:"ranges"`
+}
+
+type CIDRPoolList struct {
+	Pools []CIDRPool `json:"pools"`
+}

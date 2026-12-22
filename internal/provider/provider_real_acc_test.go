@@ -168,10 +168,35 @@ resource "vappcloud_security_group" "nightly" {
 	})
 }
 
-func TestAccRealAPIVMMLifecycle(t *testing.T) {
-	apiURL, api := requireRealAPI(t, "VAPPCLOUD_REAL_ACCOUNT_ID", "VAPPCLOUD_REAL_DEVICE_ID", "VAPPCLOUD_REAL_ACC_VMM_ID")
+// TestAccRealAPIDevice reads the enrolled fixture device through the data
+// source: it must be online with a default VMM.
+func TestAccRealAPIDevice(t *testing.T) {
+	apiURL, _ := requireRealAPI(t, "VAPPCLOUD_REAL_ACCOUNT_ID", "VAPPCLOUD_REAL_DEVICE_ID")
 	accountID := os.Getenv("VAPPCLOUD_REAL_ACCOUNT_ID")
 	deviceID := os.Getenv("VAPPCLOUD_REAL_DEVICE_ID")
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: providerFactories(),
+		Steps: []resource.TestStep{{
+			Config: fmt.Sprintf(`
+provider "vappcloud" {
+  api_url = %q
+}
+data "vappcloud_device" "fixture" {
+  id = %q
+}`, apiURL, deviceID),
+			Check: resource.ComposeAggregateTestCheckFunc(
+				resource.TestCheckResourceAttr("data.vappcloud_device.fixture", "account_id", accountID),
+				resource.TestCheckResourceAttr("data.vappcloud_device.fixture", "state", "online"),
+				resource.TestCheckResourceAttrSet("data.vappcloud_device.fixture", "default_vmm_id"),
+			),
+		}},
+	})
+}
+
+// TestAccRealAPIVMMShellDenial checks that a federated (CI) session can read a
+// VMM but can't open a shell on it.
+func TestAccRealAPIVMMShellDenial(t *testing.T) {
+	_, api := requireRealAPI(t, "VAPPCLOUD_REAL_ACC_VMM_ID")
 	fixtureVMMID := os.Getenv("VAPPCLOUD_REAL_ACC_VMM_ID")
 	var existingVMM client.VMM
 	if err := api.Do(
@@ -217,6 +242,15 @@ func TestAccRealAPIVMMLifecycle(t *testing.T) {
 			apiErr.Message,
 		)
 	}
+}
+
+// TestAccRealAPIVMMLifecycle manages a secondary VMM. It needs a device that
+// can host more than one VMM: cloud (server node) devices run only their
+// default VMM, so this uses its own variable, VAPPCLOUD_REAL_VMM_HOST_DEVICE_ID.
+func TestAccRealAPIVMMLifecycle(t *testing.T) {
+	apiURL, api := requireRealAPI(t, "VAPPCLOUD_REAL_ACCOUNT_ID", "VAPPCLOUD_REAL_VMM_HOST_DEVICE_ID")
+	accountID := os.Getenv("VAPPCLOUD_REAL_ACCOUNT_ID")
+	deviceID := os.Getenv("VAPPCLOUD_REAL_VMM_HOST_DEVICE_ID")
 	name := realAcceptanceFixtureName("qa-e2e-provider")
 	config := func(cpu int) string {
 		return fmt.Sprintf(`
