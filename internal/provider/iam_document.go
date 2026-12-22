@@ -174,16 +174,17 @@ func setStrings(ctx context.Context, value types.Set, diagnostics *diag.Diagnost
 	if value.IsNull() || value.IsUnknown() {
 		return nil, value.IsUnknown()
 	}
+	// Check elements before converting: a known set may still contain unknown
+	// elements (e.g. an ARN interpolated from a variable during validate or
+	// plan), and converting those into Go strings is an error.
+	for _, element := range value.Elements() {
+		if element.IsUnknown() {
+			return nil, true
+		}
+	}
 	var out []string
 	diagnostics.Append(value.ElementsAs(ctx, &out, false)...)
 	sort.Strings(out)
-	// ElementsAs succeeds for known sets even when individual elements are
-	// unknown; detect those so validation and rendering wait for apply.
-	for _, element := range value.Elements() {
-		if element.IsUnknown() {
-			return out, true
-		}
-	}
 	return out, false
 }
 

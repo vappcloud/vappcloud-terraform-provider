@@ -1,12 +1,15 @@
 package provider
 
 import (
+	"context"
 	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
 func TestRenderIAMDocumentIsDeterministicAndTyped(t *testing.T) {
@@ -130,5 +133,21 @@ func TestValidateIAMStatementsWebIdentityPinning(t *testing.T) {
 				t.Fatalf("want %q, got %v", tc.wantError, diagnostics)
 			}
 		})
+	}
+}
+
+func TestSetStringsReportsUnknownElementsWithoutError(t *testing.T) {
+	ctx := context.Background()
+	set := types.SetValueMust(types.StringType, []attr.Value{
+		types.StringValue("arn:vapp:iam::42:role/known"),
+		types.StringUnknown(),
+	})
+	var diagnostics diag.Diagnostics
+	values, unknown := setStrings(ctx, set, &diagnostics)
+	if diagnostics.HasError() {
+		t.Fatalf("unknown elements must not produce a conversion error: %v", diagnostics)
+	}
+	if !unknown || values != nil {
+		t.Fatalf("want unknown=true and no values, got %v %v", unknown, values)
 	}
 }
