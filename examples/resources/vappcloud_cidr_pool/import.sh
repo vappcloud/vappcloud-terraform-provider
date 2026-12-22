@@ -1,0 +1,1 @@
+terraform import vappcloud_cidr_pool.vmm acc_example/pool-0123456789abcdef0
