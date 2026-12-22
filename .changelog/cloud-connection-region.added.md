@@ -1,0 +1,1 @@
+`vappcloud_cloud_connection`: new `default_region` argument. A connection cannot provision compute until a region is selected; it can be set at create or later, and changing a selected region replaces the connection. Requires the API to accept `default_region` on `/v1/cloud-connections`.

@@ -63,7 +63,10 @@ func newCloudConnectionServer(t *testing.T) (*httptest.Server, *cloudConnectionA
 			api.seq++
 			item := client.CloudConnection{
 				ID: fmt.Sprintf("cc_%016d", api.seq), Name: body["name"].(string), Provider: "digitalocean",
-				State: "connected", ProjectUUID: body["project_uuid"].(string), AuthMethod: "token",
+				State: "bootstrapped", ProjectUUID: body["project_uuid"].(string), AuthMethod: "token",
+			}
+			if region, _ := body["default_region"].(string); region != "" {
+				item.DefaultRegion, item.State = region, "connected"
 			}
 			api.connections[item.ID] = item
 			api.tokens[item.ID] = token
@@ -85,6 +88,15 @@ func newCloudConnectionServer(t *testing.T) (*httptest.Server, *cloudConnectionA
 			}
 			if _, sent := body["api_token"]; sent {
 				t.Errorf("update must not send the write-only token")
+			}
+			if region, _ := body["default_region"].(string); region != "" && region != item.DefaultRegion {
+				if item.DefaultRegion != "" {
+					w.WriteHeader(http.StatusConflict)
+					_ = json.NewEncoder(w).Encode(map[string]string{"code": "CONFLICT", "message": "region is immutable"})
+					return
+				}
+				item.DefaultRegion, item.State = region, "connected"
+				api.ops = append(api.ops, "region:"+region)
 			}
 			item.Name = body["name"].(string)
 			api.connections[id] = item
@@ -108,7 +120,11 @@ func newCloudConnectionServer(t *testing.T) (*httptest.Server, *cloudConnectionA
 func TestAccCloudConnection(t *testing.T) {
 	server, api := newCloudConnectionServer(t)
 	defer server.Close()
-	config := func(name, project string) string {
+	config := func(name, project, region string) string {
+		regionLine := ""
+		if region != "" {
+			regionLine = fmt.Sprintf("default_region = %q", region)
+		}
 		return fmt.Sprintf(`
 %s
 
@@ -117,8 +133,9 @@ resource "vappcloud_cloud_connection" "do" {
   cloud_provider = "digitalocean"
   project_uuid   = %q
   api_token_wo   = %q
+  %s
 }
-`, acceptanceProviderBlock(server.URL), name, project, testDOToken)
+`, acceptanceProviderBlock(server.URL), name, project, testDOToken, regionLine)
 	}
 	noTokenInState := func(s *terraform.State) error {
 		for _, module := range s.Modules {
@@ -146,10 +163,11 @@ resource "vappcloud_cloud_connection" "do" {
 		},
 		Steps: []resource.TestStep{
 			{
-				Config: config("staging", testProjectA),
+				Config: config("staging", testProjectA, ""),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttrSet("vappcloud_cloud_connection.do", "id"),
-					resource.TestCheckResourceAttr("vappcloud_cloud_connection.do", "state", "connected"),
+					resource.TestCheckResourceAttr("vappcloud_cloud_connection.do", "state", "bootstrapped"),
+					resource.TestCheckResourceAttr("vappcloud_cloud_connection.do", "default_region", ""),
 					resource.TestCheckResourceAttr("vappcloud_cloud_connection.do", "project_uuid", testProjectA),
 					resource.TestCheckNoResourceAttr("vappcloud_cloud_connection.do", "api_token_wo"),
 					noTokenInState,
@@ -165,16 +183,28 @@ resource "vappcloud_cloud_connection" "do" {
 					},
 				),
 			},
-			{Config: config("staging", testProjectA), PlanOnly: true},
+			{Config: config("staging", testProjectA, ""), PlanOnly: true},
 			{
-				Config: config("staging-renamed", testProjectA),
+				Config: config("staging-renamed", testProjectA, "fra1"),
 				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
 					plancheck.ExpectResourceAction("vappcloud_cloud_connection.do", plancheck.ResourceActionUpdate),
 				}},
-				Check: resource.TestCheckResourceAttr("vappcloud_cloud_connection.do", "name", "staging-renamed"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("vappcloud_cloud_connection.do", "name", "staging-renamed"),
+					resource.TestCheckResourceAttr("vappcloud_cloud_connection.do", "default_region", "fra1"),
+					resource.TestCheckResourceAttr("vappcloud_cloud_connection.do", "state", "connected"),
+				),
+			},
+			{Config: config("staging-renamed", testProjectA, "fra1"), PlanOnly: true},
+			{
+				Config: config("staging-renamed", testProjectA, "ams3"),
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+					plancheck.ExpectResourceAction("vappcloud_cloud_connection.do", plancheck.ResourceActionDestroyBeforeCreate),
+				}},
+				Check: resource.TestCheckResourceAttr("vappcloud_cloud_connection.do", "default_region", "ams3"),
 			},
 			{
-				Config: config("staging-renamed", testProjectB),
+				Config: config("staging-renamed", testProjectB, "ams3"),
 				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
 					plancheck.ExpectResourceAction("vappcloud_cloud_connection.do", plancheck.ResourceActionDestroyBeforeCreate),
 				}},
