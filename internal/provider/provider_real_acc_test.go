@@ -43,7 +43,12 @@ func realAcceptanceFixtureName(prefix string) string {
 	return fmt.Sprintf("%s-%s-%d", prefix, identity, time.Now().UTC().UnixNano())
 }
 
-func TestAccRealAPIAccountLifecycle(t *testing.T) {
+// CI credentials come from GitHub OIDC (sts:AssumeRoleWithWebIdentity) and
+// are bound to the role's own account, so the live suite exercises resources
+// inside that account rather than organization-level operations such as
+// account creation, which an account-scoped session cannot perform by design.
+func requireRealAPI(t *testing.T, extra ...string) (string, *client.Client) {
+	t.Helper()
 	if os.Getenv("VAPPCLOUD_REAL_ACC") != "1" {
 		t.Skip("set VAPPCLOUD_REAL_ACC=1 to run credentialed real API acceptance")
 	}
@@ -51,10 +56,20 @@ func TestAccRealAPIAccountLifecycle(t *testing.T) {
 	if apiURL == "" {
 		t.Fatal("VAPPCLOUD_API_URL and a supported temporary credential source are required")
 	}
+	for _, name := range extra {
+		if os.Getenv(name) == "" {
+			t.Skipf("%s is not configured for this environment; skipping", name)
+		}
+	}
 	api, err := realAPIClient(apiURL)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return apiURL, api
+}
+
+func TestAccRealAPIWebIdentitySession(t *testing.T) {
+	_, api := requireRealAPI(t)
 	var authorization struct {
 		Principal map[string]any `json:"principal"`
 	}
@@ -64,43 +79,113 @@ func TestAccRealAPIAccountLifecycle(t *testing.T) {
 	if valueFromJSON(authorization.Principal, "principalType", "principal_type") != "sts_session" {
 		t.Fatal("acceptance credentials must resolve to an STS role session")
 	}
-	principalID := valueFromJSON(authorization.Principal, "id")
-	organizationID := valueFromJSON(authorization.Principal, "organizationId", "organization_id")
-	var simulation struct {
-		Decisions []struct {
-			Allowed bool `json:"allowed"`
-		} `json:"decisions"`
+	if os.Getenv("VAPPCLOUD_WEB_IDENTITY_TOKEN_FILE") != "" {
+		arn := valueFromJSON(authorization.Principal, "arn")
+		if !strings.Contains(arn, ":assumed-role/") {
+			t.Fatalf("web identity credentials must resolve to an assumed-role session, got %q", arn)
+		}
 	}
-	if err := api.Do(context.Background(), http.MethodPost, "/v1/iam/simulate", map[string]any{
-		"principal_id": principalID,
-		"entries": []map[string]any{{
-			"action":       "account:Create",
-			"resource_arn": fmt.Sprintf("arn:vapp:account::%s:account/new", organizationID),
-			"context_json": "{}",
-		}},
-	}, &simulation, "acceptance-simulate-account-create"); err != nil {
-		t.Fatalf("evaluate assumed-role account policy: %v", err)
+}
+
+func TestAccRealAPINetworkingLifecycle(t *testing.T) {
+	apiURL, api := requireRealAPI(t, "VAPPCLOUD_REAL_ACCOUNT_ID")
+	accountID := os.Getenv("VAPPCLOUD_REAL_ACCOUNT_ID")
+	name := realAcceptanceFixtureName("tf-nightly")
+	config := func(port int, cidr string) string {
+		return fmt.Sprintf(`
+provider "vappcloud" {
+  api_url = %q
+}
+
+resource "vappcloud_named_cidr" "nightly" {
+  account_id = %q
+  name       = "%s-office"
+  cidrs      = [%q]
+}
+
+resource "vappcloud_security_group" "nightly" {
+  account_id  = %q
+  name        = %q
+  description = "nightly provider lifecycle verification"
+
+  rule {
+    direction = "ingress"
+    protocol  = "tcp"
+    from_port = %d
+    to_port   = %d
+    cidr      = "0.0.0.0/0"
+  }
+
+  rule {
+    direction     = "ingress"
+    protocol      = "all"
+    named_cidr_id = vappcloud_named_cidr.nightly.id
+    description   = "office"
+  }
+}
+`, apiURL, accountID, name, cidr, accountID, name, port, port)
 	}
-	if len(simulation.Decisions) != 1 || !simulation.Decisions[0].Allowed {
-		t.Fatal("the assumed role must allow account:Create through IAM policy evaluation")
-	}
-	vmmID := os.Getenv("VAPPCLOUD_REAL_ACC_VMM_ID")
-	if vmmID == "" {
-		t.Fatal("VAPPCLOUD_REAL_ACC_VMM_ID must identify an existing VMM for the federated-session shell-denial check")
-	}
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: providerFactories(),
+		CheckDestroy: func(state *terraform.State) error {
+			account, err := accountNumber(context.Background(), api, accountID)
+			if err != nil {
+				return err
+			}
+			for _, managed := range state.RootModule().Resources {
+				if managed.Type != "vappcloud_security_group" || managed.Primary.ID == "" {
+					continue
+				}
+				if _, found, err := findSecurityGroup(context.Background(), api, account, managed.Primary.ID); err != nil {
+					return err
+				} else if found {
+					return fmt.Errorf("security group %s still exists", managed.Primary.ID)
+				}
+			}
+			return nil
+		},
+		Steps: []resource.TestStep{
+			{
+				Config: config(443, "203.0.113.0/24"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("vappcloud_security_group.nightly", "name", name),
+					resource.TestCheckResourceAttr("vappcloud_security_group.nightly", "rule.#", "2"),
+				),
+			},
+			{
+				Config: config(8443, "198.51.100.0/24"),
+				Check: resource.TestCheckTypeSetElemNestedAttrs("vappcloud_security_group.nightly", "rule.*",
+					map[string]string{"protocol": "tcp", "from_port": "8443", "to_port": "8443"}),
+			},
+			{Config: config(8443, "198.51.100.0/24"), PlanOnly: true},
+			{
+				ResourceName: "vappcloud_security_group.nightly", ImportState: true, ImportStateVerify: true,
+				ImportStateIdFunc: func(state *terraform.State) (string, error) {
+					return accountID + "/" + state.RootModule().Resources["vappcloud_security_group.nightly"].Primary.ID, nil
+				},
+			},
+		},
+	})
+}
+
+func TestAccRealAPIVMMLifecycle(t *testing.T) {
+	apiURL, api := requireRealAPI(t, "VAPPCLOUD_REAL_ACCOUNT_ID", "VAPPCLOUD_REAL_DEVICE_ID", "VAPPCLOUD_REAL_ACC_VMM_ID")
+	accountID := os.Getenv("VAPPCLOUD_REAL_ACCOUNT_ID")
+	deviceID := os.Getenv("VAPPCLOUD_REAL_DEVICE_ID")
+	fixtureVMMID := os.Getenv("VAPPCLOUD_REAL_ACC_VMM_ID")
 	var existingVMM client.VMM
 	if err := api.Do(
 		context.Background(),
 		http.MethodGet,
-		"/v1/vmms/"+client.Escape(vmmID),
+		"/v1/vmms/"+client.Escape(fixtureVMMID),
 		nil,
 		&existingVMM,
 		"",
 	); err != nil {
 		t.Fatalf("read VMM used by federated-session shell-denial check: %v", err)
 	}
-	if existingVMM.ID != vmmID {
-		t.Fatalf("VMM denial fixture mismatch: requested %q, received %q", vmmID, existingVMM.ID)
+	if existingVMM.ID != fixtureVMMID {
+		t.Fatalf("VMM denial fixture mismatch: requested %q, received %q", fixtureVMMID, existingVMM.ID)
 	}
 	idempotencyKey, err := client.NewIdempotencyKey("federated-session-shell-denial")
 	if err != nil {
@@ -110,7 +195,7 @@ func TestAccRealAPIAccountLifecycle(t *testing.T) {
 	err = api.Do(
 		context.Background(),
 		http.MethodPost,
-		"/v1/vmms/"+client.Escape(vmmID)+"/sessions",
+		"/v1/vmms/"+client.Escape(fixtureVMMID)+"/sessions",
 		map[string]any{"purpose": "ssh", "keyId": "federated-sessions-have-no-ssh-keys"},
 		&shell,
 		idempotencyKey,
@@ -131,58 +216,6 @@ func TestAccRealAPIAccountLifecycle(t *testing.T) {
 			apiErr.Code,
 			apiErr.Message,
 		)
-	}
-	name := realAcceptanceFixtureName("tf-nightly")
-	config := fmt.Sprintf(`
-provider "vappcloud" {
-  api_url = %q
-}
-resource "vappcloud_account" "nightly" {
-  name        = %q
-  description = "nightly provider lifecycle verification"
-}`, apiURL, name)
-	resource.Test(t, resource.TestCase{
-		ProtoV6ProviderFactories: providerFactories(),
-		CheckDestroy: func(state *terraform.State) error {
-			for _, managed := range state.RootModule().Resources {
-				if managed.Type != "vappcloud_account" || managed.Primary.ID == "" {
-					continue
-				}
-				var account client.Account
-				err := api.Do(context.Background(), http.MethodGet, "/v1/accounts/"+client.Escape(managed.Primary.ID), nil, &account, "")
-				if err == nil {
-					return fmt.Errorf("account %s still exists", managed.Primary.ID)
-				}
-				if !client.IsNotFound(err) {
-					return err
-				}
-			}
-			return nil
-		},
-		Steps: []resource.TestStep{
-			{
-				Config: config,
-				Check:  resource.TestCheckResourceAttr("vappcloud_account.nightly", "name", name),
-			},
-			{Config: config, PlanOnly: true},
-		},
-	})
-}
-
-func TestAccRealAPIVMMLifecycle(t *testing.T) {
-	if os.Getenv("VAPPCLOUD_REAL_ACC") != "1" {
-		t.Skip("set VAPPCLOUD_REAL_ACC=1 to run credentialed real API acceptance")
-	}
-	apiURL := os.Getenv("VAPPCLOUD_API_URL")
-	accountID := os.Getenv("VAPPCLOUD_REAL_ACCOUNT_ID")
-	deviceID := os.Getenv("VAPPCLOUD_REAL_DEVICE_ID")
-	if apiURL == "" || accountID == "" || deviceID == "" {
-		t.Fatal("VAPPCLOUD_API_URL, VAPPCLOUD_REAL_ACCOUNT_ID, VAPPCLOUD_REAL_DEVICE_ID, and a supported temporary credential source are required")
-	}
-
-	api, err := realAPIClient(apiURL)
-	if err != nil {
-		t.Fatal(err)
 	}
 	name := realAcceptanceFixtureName("qa-e2e-provider")
 	config := func(cpu int) string {
