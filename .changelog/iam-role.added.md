@@ -1,0 +1,1 @@
+New resource `vappcloud_iam_role` manages account-scoped IAM roles and their trust policies, including OIDC web-identity roles for CI. The authentication guide now documents GitHub Actions OIDC setup with workload-pinned trust policies.

@@ -7,13 +7,14 @@ import (
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework-timetypes/timetypes"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/vappcloud/vappcloud-terraform-provider/internal/client"
@@ -22,13 +23,13 @@ import (
 type iamPolicyVersionResource struct{ resourceBase }
 
 type iamPolicyVersionResourceModel struct {
-	ID           types.String      `tfsdk:"id"`
-	PolicyID     types.String      `tfsdk:"policy_id"`
-	Version      types.String      `tfsdk:"version"`
-	Document     types.String      `tfsdk:"document"`
-	SetAsDefault types.Bool        `tfsdk:"set_as_default"`
-	IsDefault    types.Bool        `tfsdk:"is_default"`
-	CreatedAt    timetypes.RFC3339 `tfsdk:"created_at"`
+	ID           types.String              `tfsdk:"id"`
+	PolicyID     types.String              `tfsdk:"policy_id"`
+	Version      types.String              `tfsdk:"version"`
+	Statements   []iamPolicyStatementModel `tfsdk:"statement"`
+	SetAsDefault types.Bool                `tfsdk:"set_as_default"`
+	IsDefault    types.Bool                `tfsdk:"is_default"`
+	CreatedAt    timetypes.RFC3339         `tfsdk:"created_at"`
 }
 
 func NewIAMPolicyVersionResource() resource.Resource { return &iamPolicyVersionResource{} }
@@ -46,12 +47,6 @@ func (r *iamPolicyVersionResource) Schema(_ context.Context, _ resource.SchemaRe
 			"id":        computedID(),
 			"policy_id": schema.StringAttribute{Required: true, PlanModifiers: replace, MarkdownDescription: "Owning customer-managed policy ID."},
 			"version":   immutableComputedString("Server-assigned immutable version such as `v2`."),
-			"document": schema.StringAttribute{
-				Required:            true,
-				MarkdownDescription: "IAM policy JSON using Version `2026-08-01`. Changing it replaces this immutable version.",
-				PlanModifiers:       []planmodifier.String{normalizedJSONPlanModifier{}, stringplanmodifier.RequiresReplace()},
-				Validators:          []validator.String{iamPolicyDocumentValidator{}},
-			},
 			"set_as_default": schema.BoolAttribute{
 				Optional: true, Computed: true, Default: booldefault.StaticBool(false),
 				MarkdownDescription: "Promote this version on create or update. Setting false does not demote an active version; promote another version first.",
@@ -59,7 +54,22 @@ func (r *iamPolicyVersionResource) Schema(_ context.Context, _ resource.SchemaRe
 			"is_default": schema.BoolAttribute{Computed: true, MarkdownDescription: "Whether this is currently the policy default."},
 			"created_at": computedRFC3339("Version creation timestamp in RFC3339 format.", true),
 		},
+		Blocks: map[string]schema.Block{
+			"statement": iamStatementBlock(iamPermissionDocument,
+				"Policy statement. At least one is required. Changing any statement replaces this immutable version.",
+				[]planmodifier.List{listplanmodifier.RequiresReplace()}),
+		},
 	}
+}
+
+func (r *iamPolicyVersionResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
+	var config iamPolicyVersionResourceModel
+	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	validateIAMStatements(iamPermissionDocument, "statement",
+		policyStatementsFromModel(ctx, config.Statements, &resp.Diagnostics), &resp.Diagnostics)
 }
 
 func (r *iamPolicyVersionResource) IdentitySchema(_ context.Context, _ resource.IdentitySchemaRequest, resp *resource.IdentitySchemaResponse) {
@@ -72,9 +82,9 @@ func (r *iamPolicyVersionResource) Create(ctx context.Context, req resource.Crea
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	document, err := normalizeIAMJSON(plan.Document.ValueString(), true)
+	document, err := renderIAMDocument(iamPermissionDocument, policyStatementsFromModel(ctx, plan.Statements, &resp.Diagnostics))
 	if err != nil {
-		resp.Diagnostics.AddAttributeError(path.Root("document"), "Invalid IAM policy document", err.Error())
+		resp.Diagnostics.AddAttributeError(path.Root("statement"), "Invalid IAM policy document", err.Error())
 		return
 	}
 	payload := map[string]any{
@@ -92,7 +102,7 @@ func (r *iamPolicyVersionResource) Create(ctx context.Context, req resource.Crea
 		addMutationDiagnostic(&resp.Diagnostics, "create IAM policy version", err)
 		return
 	}
-	iamPolicyVersionToState(version, &plan)
+	iamPolicyVersionToState(ctx, version, &plan, &resp.Diagnostics)
 	plan.SetAsDefault = types.BoolValue(payload["set_default"].(bool))
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 	setResourceIdentity(ctx, resp.Identity, plan.ID.ValueString(), "", &resp.Diagnostics)
@@ -115,7 +125,7 @@ func (r *iamPolicyVersionResource) Read(ctx context.Context, req resource.ReadRe
 	}
 	for _, version := range versions {
 		if version.Version == state.Version.ValueString() {
-			iamPolicyVersionToState(version, &state)
+			iamPolicyVersionToState(ctx, version, &state, &resp.Diagnostics)
 			resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 			setResourceIdentity(ctx, resp.Identity, state.ID.ValueString(), "", &resp.Diagnostics)
 			return
@@ -225,23 +235,23 @@ func (r *iamPolicyVersionResource) ImportState(ctx context.Context, req resource
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("version"), parts[1])...)
 }
 
-func iamPolicyVersionToState(version client.IAMPolicyVersion, state *iamPolicyVersionResourceModel) {
+func iamPolicyVersionToState(ctx context.Context, version client.IAMPolicyVersion, state *iamPolicyVersionResourceModel, diagnostics *diag.Diagnostics) {
 	state.ID = types.StringValue(version.PolicyID + "/" + version.Version)
 	state.PolicyID = types.StringValue(version.PolicyID)
 	state.Version = types.StringValue(version.Version)
-	document, err := normalizeIAMJSON(version.DocumentJSON, true)
-	if err == nil {
-		state.Document = types.StringValue(document)
+	if statements, err := parseIAMDocument(iamPermissionDocument, version.DocumentJSON); err != nil {
+		diagnostics.AddError("Unable to read IAM policy version document", err.Error())
 	} else {
-		state.Document = types.StringValue(version.DocumentJSON)
+		state.Statements = policyStatementModels(ctx, statements, diagnostics)
 	}
 	state.IsDefault = types.BoolValue(version.IsDefault)
 	state.CreatedAt = formatRFC3339(version.CreatedAt)
 }
 
 var (
-	_ resource.Resource                = &iamPolicyVersionResource{}
-	_ resource.ResourceWithConfigure   = &iamPolicyVersionResource{}
-	_ resource.ResourceWithIdentity    = &iamPolicyVersionResource{}
-	_ resource.ResourceWithImportState = &iamPolicyVersionResource{}
+	_ resource.Resource                   = &iamPolicyVersionResource{}
+	_ resource.ResourceWithConfigure      = &iamPolicyVersionResource{}
+	_ resource.ResourceWithIdentity       = &iamPolicyVersionResource{}
+	_ resource.ResourceWithImportState    = &iamPolicyVersionResource{}
+	_ resource.ResourceWithValidateConfig = &iamPolicyVersionResource{}
 )

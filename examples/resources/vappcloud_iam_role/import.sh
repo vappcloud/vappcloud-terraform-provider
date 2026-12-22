@@ -1,0 +1,1 @@
+terraform import vappcloud_iam_role.github_deploy acc_example/role_example
