@@ -76,7 +76,11 @@ semantics (see `new-resource-checklist.md`). Release order is always
   signed pre-release; staging consumers pin it exactly
   (`version = "X.Y.Z-rc.N"`).
 - The nightly workflow (`nightly-acceptance.yml`) runs the full engine matrix
-  against the **`staging` GitHub Environment**. Its variables:
+  against the **`staging` GitHub Environment**.
+  Staging's API is private on-prem (`api.stage.4lock.net` → `10.233.254.31`),
+  so staging jobs run on the in-cluster runner set
+  `vappcloud-provider-acceptance-amd64` (runner group
+  `vappcloud-provider-acceptance`, admitting only this repository). Its variables:
   `VAPPCLOUD_ACCEPTANCE_API_URL`, `VAPPCLOUD_ACCEPTANCE_ROLE_ARN`,
   `VAPPCLOUD_ACCEPTANCE_ACCOUNT_ID`, `VAPPCLOUD_ACCEPTANCE_DEVICE_ID`,
   `VAPPCLOUD_ACCEPTANCE_VMM_ID`.
