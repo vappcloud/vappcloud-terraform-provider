@@ -1,0 +1,1 @@
+The provider now defaults to `https://api.vappcloud.ai`. The previous default, `https://api.4lock.net`, no longer serves the VAppCloud API. Set `api_url` or `VAPPCLOUD_API_URL` to target another environment.

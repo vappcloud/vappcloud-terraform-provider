@@ -20,7 +20,7 @@ import (
 	"github.com/vappcloud/vappcloud-terraform-provider/internal/client"
 )
 
-const defaultAPIURL = "https://api.4lock.net"
+const defaultAPIURL = "https://api.vappcloud.ai"
 
 type vappcloudProvider struct {
 	version string
@@ -172,7 +172,7 @@ func (p *vappcloudProvider) Schema(_ context.Context, _ provider.SchemaRequest, 
 			},
 			"api_url": providerschema.StringAttribute{
 				Optional:            true,
-				MarkdownDescription: "VAppCloud API base URL. Defaults to `VAPPCLOUD_API_URL`, then `https://api.4lock.net`.",
+				MarkdownDescription: "VAppCloud API base URL. Defaults to `VAPPCLOUD_API_URL`, then `https://api.vappcloud.ai`.",
 				Validators: []validator.String{
 					apiURLValidator{},
 				},

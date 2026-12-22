@@ -1,0 +1,1 @@
+Build and verify with Go 1.26.12 and golang.org/x/net v0.64.0 (with its x/sys, x/text, x/sync and x/tools cohort) to address GO-2026-7051, GO-2026-7052 and the Go 1.26.11 net/http HTTP/2 advisories reported by govulncheck.
