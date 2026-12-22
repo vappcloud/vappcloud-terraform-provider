@@ -196,6 +196,26 @@ type IAMPolicyAttachment struct {
 	CreatedAt  time.Time `json:"createdAt"`
 }
 
+// IAMRole is an account-scoped IAM role. Name is the immutable identifier
+// used in the ARN; DisplayName is the editable label.
+type IAMRole struct {
+	ID                   string   `json:"id"`
+	OrganizationID       int64    `json:"organizationId"`
+	Name                 string   `json:"name"`
+	DisplayName          string   `json:"displayName"`
+	Description          string   `json:"description,omitempty"`
+	ResourceVersion      Version  `json:"resourceVersion"`
+	ARN                  string   `json:"arn"`
+	AssumeRolePolicyJSON string   `json:"assumeRolePolicyJson"`
+	MaxSessionDuration   int64    `json:"maxSessionDuration"`
+	Origin               string   `json:"origin,omitempty"`
+	Protected            bool     `json:"protected,omitempty"`
+	AccountID            int64    `json:"accountId,omitempty"`
+	AccountName          string   `json:"accountName,omitempty"`
+	PolicyIDs            []string `json:"policyIds"`
+	AssignmentScope      string   `json:"assignmentScope"`
+}
+
 type IAMGroup struct {
 	ID             string    `json:"id"`
 	OrganizationID int64     `json:"organizationId"`
