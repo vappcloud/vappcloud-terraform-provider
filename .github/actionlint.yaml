@@ -1,0 +1,5 @@
+self-hosted-runner:
+  # In-cluster ARC runner set for staging real-API acceptance
+  # (4lockinc/4lock-platform-infra arc-runners-vappcloud).
+  labels:
+    - vappcloud-provider-acceptance-amd64

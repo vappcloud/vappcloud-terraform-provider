@@ -12,7 +12,10 @@ permissions:
 jobs:
   real-api:
     if: github.repository_owner == 'vappcloud'
-    runs-on: ubuntu-latest
+    # Staging's API (api.stage.4lock.net) is private on-prem, so its jobs run on
+    # the in-cluster runner set `vappcloud-provider-acceptance-amd64`, whose
+    # runner group admits only this repository. Production's API is public.
+    runs-on: ${{ matrix.runner }}
     # Each target is a GitHub Environment ("staging", "production") holding the
     # VAPPCLOUD_ACCEPTANCE_* variables for that platform. Staging runs the full
     # engine matrix; production runs a smoke pair after promotion.
@@ -21,13 +24,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { target: staging, engine: terraform, version: 1.15.8 }
-          - { target: staging, engine: terraform, version: 1.12.2 }
-          - { target: staging, engine: terraform, version: 1.11.4 }
-          - { target: staging, engine: tofu, version: 1.12.5 }
-          - { target: staging, engine: tofu, version: 1.11.13 }
-          - { target: production, engine: terraform, version: 1.15.8 }
-          - { target: production, engine: tofu, version: 1.12.5 }
+          - { target: staging, runner: vappcloud-provider-acceptance-amd64, engine: terraform, version: 1.15.8 }
+          - { target: staging, runner: vappcloud-provider-acceptance-amd64, engine: terraform, version: 1.12.2 }
+          - { target: staging, runner: vappcloud-provider-acceptance-amd64, engine: terraform, version: 1.11.4 }
+          - { target: staging, runner: vappcloud-provider-acceptance-amd64, engine: tofu, version: 1.12.5 }
+          - { target: staging, runner: vappcloud-provider-acceptance-amd64, engine: tofu, version: 1.11.13 }
+          - { target: production, runner: ubuntu-latest, engine: terraform, version: 1.15.8 }
+          - { target: production, runner: ubuntu-latest, engine: tofu, version: 1.12.5 }
     steps:
       - name: Require configured ${{ matrix.target }} environment
         env:
