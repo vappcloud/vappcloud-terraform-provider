@@ -73,10 +73,20 @@ func (r *cloudConnectionResource) Schema(_ context.Context, _ resource.SchemaReq
 					"stored in state.",
 				Validators: []validator.String{stringvalidator.LengthAtLeast(1)},
 			},
-			"state":          computedString("Provider health: `connected`, `degraded` or `disconnected`."),
-			"state_reason":   computedString("Reason for a non-connected state, if any."),
-			"default_region": computedString("Default region set on the connection, if any."),
-			"auth_method":    computedString("Authentication method (`token`)."),
+			"state":        computedString("Provider health, for example `connected`, `bootstrapped` (no default region yet) or `disconnected`."),
+			"state_reason": computedString("Reason for a non-connected state, if any."),
+			"default_region": schema.StringAttribute{
+				Optional: true, Computed: true,
+				MarkdownDescription: "Default region slug (for example `fra1`). The connection can't provision " +
+					"compute until one is selected. It can be set once; changing a selected region replaces the " +
+					"connection.",
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.UseStateForUnknown(),
+					stringplanmodifier.RequiresReplaceIf(selectedRegionChanged,
+						"A selected default region is immutable.", "A selected default region is immutable."),
+				},
+			},
+			"auth_method": computedString("Authentication method (`token`)."),
 		},
 	}
 }
@@ -97,6 +107,9 @@ func (r *cloudConnectionResource) Create(ctx context.Context, req resource.Creat
 		"provider":     plan.CloudProvider.ValueString(),
 		"project_uuid": plan.ProjectUUID.ValueString(),
 		"api_token":    config.APITokenWO.ValueString(),
+	}
+	if region := plan.DefaultRegion.ValueString(); !plan.DefaultRegion.IsUnknown() && region != "" {
+		payload["default_region"] = region
 	}
 	key := createMutationKey(&resp.Diagnostics, "vappcloud_cloud_connection.create")
 	if resp.Diagnostics.HasError() {
@@ -136,6 +149,9 @@ func (r *cloudConnectionResource) Update(ctx context.Context, req resource.Updat
 	}
 	id := state.ID.ValueString()
 	payload := map[string]any{"name": plan.Name.ValueString()}
+	if region := plan.DefaultRegion.ValueString(); !plan.DefaultRegion.IsUnknown() && region != "" {
+		payload["default_region"] = region
+	}
 	key := iamMutationKey(&resp.Diagnostics, "vappcloud_cloud_connection.update", id, payload)
 	if resp.Diagnostics.HasError() {
 		return
@@ -168,6 +184,14 @@ func (r *cloudConnectionResource) Delete(ctx context.Context, req resource.Delet
 
 func (r *cloudConnectionResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
 	resource.ImportStatePassthroughWithIdentity(ctx, path.Root("id"), path.Root("id"), req, resp)
+}
+
+// selectedRegionChanged replaces the connection only when a region was already
+// selected and the configuration asks for a different one; selecting the first
+// region is an in-place update.
+func selectedRegionChanged(_ context.Context, req planmodifier.StringRequest, resp *stringplanmodifier.RequiresReplaceIfFuncResponse) {
+	resp.RequiresReplace = !req.StateValue.IsNull() && req.StateValue.ValueString() != "" &&
+		!req.PlanValue.IsUnknown() && !req.PlanValue.IsNull() && req.PlanValue.ValueString() != req.StateValue.ValueString()
 }
 
 // cloudConnectionToState never touches api_token_wo: write-only values are

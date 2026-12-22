@@ -28,6 +28,7 @@ resource "vappcloud_cloud_connection" "do" {
   cloud_provider = "digitalocean"
   project_uuid   = digitalocean_project.vappcloud.id
   api_token_wo   = var.digitalocean_token
+  default_region = "fra1"
 }
 ```
 
@@ -43,12 +44,15 @@ resource "vappcloud_cloud_connection" "do" {
 - `name` (String) Connection name, 1-255 characters.
 - `project_uuid` (String) Provider project UUID the connection is bound to (lowercase). DigitalOcean requires a non-default project, for example `digitalocean_project.example.id`. Changing it replaces the connection.
 
+### Optional
+
+- `default_region` (String) Default region slug (for example `fra1`). The connection can't provision compute until one is selected. It can be set once; changing a selected region replaces the connection.
+
 ### Read-Only
 
 - `auth_method` (String) Authentication method (`token`).
-- `default_region` (String) Default region set on the connection, if any.
 - `id` (String) Opaque public resource identifier.
-- `state` (String) Provider health: `connected`, `degraded` or `disconnected`.
+- `state` (String) Provider health, for example `connected`, `bootstrapped` (no default region yet) or `disconnected`.
 - `state_reason` (String) Reason for a non-connected state, if any.
 
 ## Import

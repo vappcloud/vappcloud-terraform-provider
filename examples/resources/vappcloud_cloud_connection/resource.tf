@@ -13,4 +13,5 @@ resource "vappcloud_cloud_connection" "do" {
   cloud_provider = "digitalocean"
   project_uuid   = digitalocean_project.vappcloud.id
   api_token_wo   = var.digitalocean_token
+  default_region = "fra1"
 }
