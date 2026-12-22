@@ -65,37 +65,10 @@ func (operationalConfigValidator) ValidateProvider(ctx context.Context, req prov
 		config.CredentialProcess.IsUnknown() || config.WebIdentityTokenFile.IsUnknown() || config.RoleARN.IsUnknown() {
 		return
 	}
-	accessKeyID := firstNonEmpty(config.AccessKeyID.ValueString(), os.Getenv("VAPPCLOUD_ACCESS_KEY_ID"))
-	secretAccessKey := firstNonEmpty(config.SecretAccessKey.ValueString(), os.Getenv("VAPPCLOUD_SECRET_ACCESS_KEY"))
-	sessionToken := firstNonEmpty(config.SessionToken.ValueString(), os.Getenv("VAPPCLOUD_SESSION_TOKEN"))
-	credentialProcess := firstNonEmpty(config.CredentialProcess.ValueString(), os.Getenv("VAPPCLOUD_CREDENTIAL_PROCESS"))
-	webIdentityTokenFile := firstNonEmpty(config.WebIdentityTokenFile.ValueString(), os.Getenv("VAPPCLOUD_WEB_IDENTITY_TOKEN_FILE"))
-	roleARN := firstNonEmpty(config.RoleARN.ValueString(), os.Getenv("VAPPCLOUD_ROLE_ARN"))
-	staticConfigured := accessKeyID != "" || secretAccessKey != "" || sessionToken != ""
-	processConfigured := credentialProcess != ""
-	webIdentityConfigured := webIdentityTokenFile != "" || roleARN != ""
-	if !staticConfigured && !processConfigured && !webIdentityConfigured {
-		resp.Diagnostics.AddAttributeError(
-			path.Root("access_key_id"),
-			"Missing VAppCloud credentials",
-			"Configure temporary access_key_id, secret_access_key, and session_token; credential_process; or web_identity_token_file with role_arn.",
-		)
-	}
-	if staticConfigured && (accessKeyID == "" || secretAccessKey == "" || sessionToken == "") {
-		resp.Diagnostics.AddError("Incomplete VAppCloud temporary credentials", "access_key_id, secret_access_key, and session_token must be configured together.")
-	}
-	if webIdentityConfigured && (webIdentityTokenFile == "" || roleARN == "") {
-		resp.Diagnostics.AddError("Incomplete VAppCloud web identity credentials", "web_identity_token_file and role_arn must be configured together.")
-	}
-	sources := 0
-	for _, configured := range []bool{staticConfigured, processConfigured, webIdentityConfigured} {
-		if configured {
-			sources++
-		}
-	}
-	if sources > 1 {
-		resp.Diagnostics.AddError("Ambiguous VAppCloud credentials", "Configure exactly one credential source: temporary credentials, credential_process, or web identity.")
-	}
+	// Validation checks only what the configuration itself declares. Whether
+	// credentials exist at all (often only as environment variables in CI) is
+	// checked in Configure, so `validate` works without credentials.
+	credentialSourceDiagnostics(config, false, &resp.Diagnostics)
 	if config.InsecureSkipVerify.ValueBool() && !config.CACertificate.IsNull() && config.CACertificate.ValueString() != "" {
 		resp.Diagnostics.AddError(
 			"Conflicting TLS configuration",
@@ -226,6 +199,10 @@ func (p *vappcloudProvider) Configure(ctx context.Context, req provider.Configur
 		config.CredentialProcess.IsUnknown() || config.WebIdentityTokenFile.IsUnknown() ||
 		config.RoleARN.IsUnknown() || config.SessionName.IsUnknown() || config.APIURL.IsUnknown() {
 		resp.Diagnostics.AddError("Unknown provider configuration", "Provider credentials, role/session settings, and api_url must be known during configuration.")
+		return
+	}
+	credentialSourceDiagnostics(config, true, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
 		return
 	}
 	accessKeyID := firstNonEmpty(config.AccessKeyID.ValueString(), os.Getenv("VAPPCLOUD_ACCESS_KEY_ID"))
@@ -367,4 +344,48 @@ func providerClient(data any, diagnostics *diag.Diagnostics) *client.Client {
 		return nil
 	}
 	return c
+}
+
+// credentialSourceDiagnostics checks that exactly one complete credential
+// source is configured. With withEnvironment, VAPPCLOUD_* variables count and
+// a missing source is an error; without it, only explicit attributes are
+// checked for completeness and conflicts.
+func credentialSourceDiagnostics(config providerModel, withEnvironment bool, diagnostics *diag.Diagnostics) {
+	env := func(name string) string {
+		if withEnvironment {
+			return os.Getenv(name)
+		}
+		return ""
+	}
+	accessKeyID := firstNonEmpty(config.AccessKeyID.ValueString(), env("VAPPCLOUD_ACCESS_KEY_ID"))
+	secretAccessKey := firstNonEmpty(config.SecretAccessKey.ValueString(), env("VAPPCLOUD_SECRET_ACCESS_KEY"))
+	sessionToken := firstNonEmpty(config.SessionToken.ValueString(), env("VAPPCLOUD_SESSION_TOKEN"))
+	credentialProcess := firstNonEmpty(config.CredentialProcess.ValueString(), env("VAPPCLOUD_CREDENTIAL_PROCESS"))
+	webIdentityTokenFile := firstNonEmpty(config.WebIdentityTokenFile.ValueString(), env("VAPPCLOUD_WEB_IDENTITY_TOKEN_FILE"))
+	roleARN := firstNonEmpty(config.RoleARN.ValueString(), env("VAPPCLOUD_ROLE_ARN"))
+	staticConfigured := accessKeyID != "" || secretAccessKey != "" || sessionToken != ""
+	processConfigured := credentialProcess != ""
+	webIdentityConfigured := webIdentityTokenFile != "" || roleARN != ""
+	if withEnvironment && !staticConfigured && !processConfigured && !webIdentityConfigured {
+		diagnostics.AddAttributeError(
+			path.Root("access_key_id"),
+			"Missing VAppCloud credentials",
+			"Configure temporary access_key_id, secret_access_key, and session_token; credential_process; or web_identity_token_file with role_arn.",
+		)
+	}
+	if staticConfigured && (accessKeyID == "" || secretAccessKey == "" || sessionToken == "") {
+		diagnostics.AddError("Incomplete VAppCloud temporary credentials", "access_key_id, secret_access_key, and session_token must be configured together.")
+	}
+	if webIdentityConfigured && (webIdentityTokenFile == "" || roleARN == "") {
+		diagnostics.AddError("Incomplete VAppCloud web identity credentials", "web_identity_token_file and role_arn must be configured together.")
+	}
+	sources := 0
+	for _, configured := range []bool{staticConfigured, processConfigured, webIdentityConfigured} {
+		if configured {
+			sources++
+		}
+	}
+	if sources > 1 {
+		diagnostics.AddError("Ambiguous VAppCloud credentials", "Configure exactly one credential source: temporary credentials, credential_process, or web identity.")
+	}
 }

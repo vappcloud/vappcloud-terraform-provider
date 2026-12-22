@@ -262,3 +262,46 @@ resource "vappcloud_iam_role" "open" {
 		}},
 	})
 }
+
+// Trust values interpolated from variables or other resources are unknown
+// during validate and plan; validation must defer them to apply.
+func TestAccIAMRoleTrustWithUnknownValues(t *testing.T) {
+	server, api := newIAMRoleServer(t)
+	defer server.Close()
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: providerFactories(),
+		CheckDestroy: func(_ *terraform.State) error {
+			api.mu.Lock()
+			defer api.mu.Unlock()
+			if len(api.roles) != 0 {
+				return fmt.Errorf("IAM roles remain after destroy")
+			}
+			return nil
+		},
+		Steps: []resource.TestStep{{
+			Config: acceptanceProviderBlock(server.URL) + `
+resource "terraform_data" "org" {
+  input = "42"
+}
+
+resource "vappcloud_iam_role" "ci" {
+  account_id = "acc_release"
+  name       = "Interpolated"
+
+  trust_statement {
+    actions    = ["sts:AssumeRoleWithWebIdentity"]
+    principals = ["arn:vapp:iam::${terraform_data.org.output}:oidc-provider/token.actions.githubusercontent.com"]
+
+    condition {
+      operator = "StringEquals"
+      key      = "vapp:WebIdentityClaim/repository_id"
+      values   = [terraform_data.org.output]
+    }
+  }
+}
+`,
+			Check: resource.TestCheckTypeSetElemAttr("vappcloud_iam_role.ci", "trust_statement.0.principals.*",
+				"arn:vapp:iam::42:oidc-provider/token.actions.githubusercontent.com"),
+		}},
+	})
+}

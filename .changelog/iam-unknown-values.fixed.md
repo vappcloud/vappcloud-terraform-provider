@@ -1,0 +1,1 @@
+Fixed a "Value Conversion Error" when IAM `statement` / `trust_statement` values (principals, actions, resources, condition values) were interpolated from variables or other resources. They are now validated at apply. `terraform validate` / `tofu validate` no longer require credentials; a missing credential source is reported at plan/apply.
