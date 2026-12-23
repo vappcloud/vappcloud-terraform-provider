@@ -1,0 +1,1 @@
+`vappcloud_application_instance` installs onto node pools (contract `vapp.app.pool/v3`): new `pool` / `pool_selector`, `type`, `replicas`, `cpu_cores`, `memory_mb` and `topology_spread`; `placement` is removed and `placements` is now computed. The API had reserved the old placement field, so every create failed with `expected vapp.app.pool/v3`.

@@ -321,3 +321,66 @@ type CIDRPool struct {
 type CIDRPoolList struct {
 	Pools []CIDRPool `json:"pools"`
 }
+
+// NodePool is the /v2/node-pools view (camelCase; int64 fields arrive quoted).
+type NodePool struct {
+	ID              string                      `json:"id"`
+	AccountID       string                      `json:"accountId"`
+	Name            string                      `json:"name"`
+	ResourceVersion Version                     `json:"resourceVersion"`
+	Deleting        bool                        `json:"deleting"`
+	CreatedAt       string                      `json:"createdAt"`
+	Labels          map[string]string           `json:"labels"`
+	Template        NodePoolTemplate            `json:"template"`
+	Zones           []Version                   `json:"zones"`
+	Requirements    []NodePoolDeviceRequirement `json:"requirements"`
+	Limits          NodePoolLimits              `json:"limits"`
+	Disruption      NodePoolDisruption          `json:"disruption"`
+	Members         []NodePoolMember            `json:"members"`
+	Cordoned        bool                        `json:"cordoned"`
+	LimitReason     string                      `json:"limitReason"`
+}
+
+type NodePoolTemplate struct {
+	Capacity    string                `json:"capacity"`
+	Size        string                `json:"size"`
+	Arch        string                `json:"arch,omitempty"`
+	CustomShape *CapacityMachineShape `json:"customShape,omitempty"`
+	Image       NodePoolImageRef      `json:"image"`
+}
+
+type NodePoolImageRef struct {
+	Name     string `json:"name"`
+	Revision *int64 `json:"revision,omitempty"`
+}
+
+type CapacityMachineShape struct {
+	CPUCores     float64 `json:"cpuCores"`
+	MemoryMB     int64   `json:"memoryMb"`
+	DiskMB       int64   `json:"diskMb"`
+	Architecture string  `json:"architecture"`
+}
+
+type NodePoolDeviceRequirement struct {
+	Label  string   `json:"label"`
+	Values []string `json:"values"`
+}
+
+type NodePoolLimits struct {
+	Min    *int64   `json:"min,omitempty"`
+	Max    *int64   `json:"max,omitempty"`
+	CPU    *float64 `json:"cpu,omitempty"`
+	Memory *Version `json:"memory,omitempty"`
+}
+
+type NodePoolDisruption struct {
+	ConsolidateAfter *int64 `json:"consolidateAfter,omitempty"`
+	Budget           *int64 `json:"budget,omitempty"`
+}
+
+type NodePoolMember struct {
+	ID       string  `json:"id"`
+	ZoneID   Version `json:"zoneId"`
+	DeviceID int64   `json:"deviceId"`
+	VMMID    string  `json:"vmmId"`
+}

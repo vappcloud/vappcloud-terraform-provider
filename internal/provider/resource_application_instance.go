@@ -325,6 +325,7 @@ func (r *applicationInstanceResource) Create(ctx context.Context, req resource.C
 		func(id string) string { return "/v1/application-instances/" + client.Escape(id) },
 		&resp.Diagnostics,
 	) {
+		keepFailedCreate(ctx, &resp.State, &result, func(application client.ApplicationInstance) string { return application.ID }, plan.AccountID, &resp.Diagnostics)
 		return
 	}
 	applicationToState(result.Resource, &plan, &resp.Diagnostics)

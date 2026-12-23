@@ -1,0 +1,1 @@
+Async creates (`vappcloud_account`, `vappcloud_device`, `vappcloud_compute_instance`, `vappcloud_vmm`, `vappcloud_application_instance`) whose operation fails or times out after the API accepted them are now kept in state as tainted, so the next apply replaces them. Previously the resource existed but was missing from state.

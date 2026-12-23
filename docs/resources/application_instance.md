@@ -3,20 +3,20 @@
 page_title: "vappcloud_application_instance Resource - VAppCloud"
 subcategory: "Managed Resources"
 description: |-
-  A marketplace or GitHub application deployed explicitly to one or more VMMs.
+  A marketplace or GitHub application installed onto a node pool (vappcloud_node_pool). The platform places replicas on the pool's members; placements reports where they run.
 ---
 
 # vappcloud_application_instance (Resource)
 
-A marketplace or GitHub application deployed explicitly to one or more VMMs.
+A marketplace or GitHub application installed onto a node pool (`vappcloud_node_pool`). The platform places replicas on the pool's members; `placements` reports where they run.
 
 ## Example Usage
 
 ```terraform
 resource "vappcloud_application_instance" "nginx" {
-  account_id  = vappcloud_account.example.id
-  name        = "nginx"
-  description = "Example marketplace deployment"
+  account_id            = vappcloud_account.example.id
+  name                  = "nginx"
+  description           = "Example marketplace deployment"
   load_balancing_policy = "round_robin"
 
   source = {
@@ -25,15 +25,17 @@ resource "vappcloud_application_instance" "nginx" {
     marketplace_version_id     = data.vappcloud_marketplace_versions.nginx.items[0].id
   }
 
-  placement = [
-    {
-      vmm_id       = vappcloud_vmm.secondary.id
-      replica_count = 1
-    }
-  ]
+  # Install onto a node pool; the platform picks the member VMMs and reports
+  # them in `placements`.
+  pool      = vappcloud_node_pool.general.name
+  replicas  = 2
+  cpu_cores = 0.5
+  memory_mb = 512
 
-  # Distributed services may add any number of VMMs with replica_count = 0.
-  # Those members provide service ingress without running an app container.
+  topology_spread = {
+    max_skew           = 1
+    when_unsatisfiable = "DO_NOT_SCHEDULE" # one replica per member where possible
+  }
 }
 ```
 
@@ -43,16 +45,22 @@ resource "vappcloud_application_instance" "nginx" {
 ### Required
 
 - `account_id` (String) Owning account ID.
+- `cpu_cores` (Number) CPU cores per replica. Changed in place by a template rollout.
+- `memory_mb` (Number) Memory per replica in MiB. Changed in place by a template rollout.
 - `name` (String) Application instance name.
-- `placement` (Attributes List) Target VMM membership. A single placement requires at least one replica. Multiple placements may use zero for service-ingress VMMs, but their total replica count must be positive. (see [below for nested schema](#nestedatt--placement))
+- `replicas` (Number) Desired replica count (1-100). Changed in place.
 - `source` (Attributes) Exactly one marketplace or GitHub source. Source changes replace the deployment. (see [below for nested schema](#nestedatt--source))
 
 ### Optional
 
 - `description` (String) Mutable description.
 - `load_balancing_policy` (String) Immutable traffic policy. Round Robin is Maglev five-tuple flow hashing; connection_persistence is source-IP affinity.
+- `pool` (String) Name of the node pool in this account to install onto. Set exactly one of `pool` or `pool_selector`.
+- `pool_selector` (Map of String) Node pool labels (`key = value`) that select the target pools.
 - `secret_ids` (Set of String) References to preconfigured secret IDs. Secret values are never accepted or stored.
 - `timeouts` (Attributes) (see [below for nested schema](#nestedatt--timeouts))
+- `topology_spread` (Attributes) How replicas spread across pool members. (see [below for nested schema](#nestedatt--topology_spread))
+- `type` (String) Application type. Only `service` is supported by this provider version.
 
 ### Read-Only
 
@@ -62,19 +70,11 @@ resource "vappcloud_application_instance" "nginx" {
 - `id` (String) Opaque public resource identifier.
 - `operation_id` (String) Latest asynchronous operation ID.
 - `operation_status` (String) Latest asynchronous operation state.
+- `placements` (Attributes List) Where the platform placed replicas. (see [below for nested schema](#nestedatt--placements))
 - `ready_replicas` (Number)
 - `resource_version` (Number) Optimistic concurrency version.
 - `state` (String) Deployment state.
 - `updated_at` (String) Last update timestamp in RFC3339 format.
-
-<a id="nestedatt--placement"></a>
-### Nested Schema for `placement`
-
-Required:
-
-- `replica_count` (Number) Replicas placed on this VMM. Zero makes a distributed member service ingress without a container or workload capacity reservation.
-- `vmm_id` (String) Target VMM ID. Changing placement identity replaces the deployment.
-
 
 <a id="nestedatt--source"></a>
 ### Nested Schema for `source`
@@ -100,6 +100,24 @@ Optional:
 - `create` (String) Maximum time to wait for the create operation. Accepts Go duration syntax such as `30s` or `2h45m`; defaults to `20m0s`.
 - `delete` (String) Maximum time to wait for the delete operation. Accepts Go duration syntax such as `30s` or `2h45m`; defaults to `20m0s`.
 - `update` (String) Maximum time to wait for the update operation. Accepts Go duration syntax such as `30s` or `2h45m`; defaults to `20m0s`.
+
+
+<a id="nestedatt--topology_spread"></a>
+### Nested Schema for `topology_spread`
+
+Required:
+
+- `max_skew` (Number) Maximum replica difference between members.
+- `when_unsatisfiable` (String) `DO_NOT_SCHEDULE` (spread strictly) or `SCHEDULE_ANYWAY`.
+
+
+<a id="nestedatt--placements"></a>
+### Nested Schema for `placements`
+
+Read-Only:
+
+- `replica_count` (Number)
+- `vmm_id` (String)
 
 ## Import
 

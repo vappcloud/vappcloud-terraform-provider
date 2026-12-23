@@ -98,6 +98,7 @@ func (r *computeInstanceResource) Create(ctx context.Context, req resource.Creat
 		func(id string) string { return "/v1/compute-instances/" + client.Escape(id) },
 		&resp.Diagnostics,
 	) {
+		keepFailedCreate(ctx, &resp.State, &result, func(compute client.ComputeInstance) string { return compute.ID }, plan.AccountID, &resp.Diagnostics)
 		return
 	}
 	computeToState(result.Resource, &plan)

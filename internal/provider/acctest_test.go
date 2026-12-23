@@ -58,17 +58,19 @@ func requireSigV4(w http.ResponseWriter, r *http.Request) bool {
 }
 
 type acceptanceAPI struct {
-	mu          sync.Mutex
-	vmm         client.VMM
-	accounts    map[string]client.Account
-	devices     map[string]client.Device
-	computes    map[string]client.ComputeInstance
-	apps        map[string]client.ApplicationInstance
-	appUpdates  int
-	operations  map[string]client.Operation
-	clock       int64
-	conflictVMM bool
-	accountSeq  int64
+	mu         sync.Mutex
+	vmm        client.VMM
+	accounts   map[string]client.Account
+	devices    map[string]client.Device
+	computes   map[string]client.ComputeInstance
+	apps       map[string]client.ApplicationInstance
+	appUpdates int
+	// failNextAppCreate makes the next accepted create's operation fail.
+	failNextAppCreate bool
+	operations        map[string]client.Operation
+	clock             int64
+	conflictVMM       bool
+	accountSeq        int64
 }
 
 func (a *acceptanceAPI) now() time.Time {
@@ -456,6 +458,12 @@ func newAcceptanceServer(t *testing.T) (*httptest.Server, *acceptanceAPI) {
 				ResourceVersion: 1, CreatedAt: now, UpdatedAt: now,
 			}
 			op := succeededOperation(api, "application.create", app.ID)
+			if api.failNextAppCreate {
+				api.failNextAppCreate = false
+				op.State = "failed"
+				op.Error = &client.APIError{Code: "DEADLINE_EXCEEDED", Message: "application replicas did not converge before the deadline"}
+				api.operations[op.ID] = op
+			}
 			app.Operation = op
 			api.apps[app.ID] = app
 			_ = json.NewEncoder(w).Encode(client.Mutation[client.ApplicationInstance]{Resource: app, Operation: op})
