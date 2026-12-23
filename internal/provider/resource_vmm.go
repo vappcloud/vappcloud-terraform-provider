@@ -141,6 +141,7 @@ func (r *vmmResource) Create(ctx context.Context, req resource.CreateRequest, re
 		func(id string) string { return "/v1/vmms/" + client.Escape(id) },
 		&resp.Diagnostics,
 	) {
+		keepFailedCreate(ctx, &resp.State, &result, func(vmm client.VMM) string { return vmm.ID }, plan.AccountID, &resp.Diagnostics)
 		return
 	}
 	if result.Resource.IsDefault {

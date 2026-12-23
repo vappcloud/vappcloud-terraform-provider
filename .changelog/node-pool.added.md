@@ -1,0 +1,1 @@
+New `vappcloud_node_pool` resource (`/v2/node-pools`): DigitalOcean or self-hosted capacity that application instances install onto, with zones, device requirements, member limits, disruption settings, labels and cordon.

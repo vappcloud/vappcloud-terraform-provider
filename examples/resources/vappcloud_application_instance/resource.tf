@@ -1,7 +1,7 @@
 resource "vappcloud_application_instance" "nginx" {
-  account_id  = vappcloud_account.example.id
-  name        = "nginx"
-  description = "Example marketplace deployment"
+  account_id            = vappcloud_account.example.id
+  name                  = "nginx"
+  description           = "Example marketplace deployment"
   load_balancing_policy = "round_robin"
 
   source = {
@@ -10,13 +10,15 @@ resource "vappcloud_application_instance" "nginx" {
     marketplace_version_id     = data.vappcloud_marketplace_versions.nginx.items[0].id
   }
 
-  placement = [
-    {
-      vmm_id       = vappcloud_vmm.secondary.id
-      replica_count = 1
-    }
-  ]
+  # Install onto a node pool; the platform picks the member VMMs and reports
+  # them in `placements`.
+  pool      = vappcloud_node_pool.general.name
+  replicas  = 2
+  cpu_cores = 0.5
+  memory_mb = 512
 
-  # Distributed services may add any number of VMMs with replica_count = 0.
-  # Those members provide service ingress without running an app container.
+  topology_spread = {
+    max_skew           = 1
+    when_unsatisfiable = "DO_NOT_SCHEDULE" # one replica per member where possible
+  }
 }

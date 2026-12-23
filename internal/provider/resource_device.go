@@ -83,6 +83,7 @@ func (r *deviceResource) Create(ctx context.Context, req resource.CreateRequest,
 		func(id string) string { return "/v1/devices/" + client.Escape(id) },
 		&resp.Diagnostics,
 	) {
+		keepFailedCreate(ctx, &resp.State, &result, func(device client.Device) string { return device.ID }, plan.AccountID, &resp.Diagnostics)
 		return
 	}
 	deviceToState(result.Resource, &plan)

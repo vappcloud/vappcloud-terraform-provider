@@ -7,6 +7,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/statecheck"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
 )
 
@@ -64,16 +65,15 @@ resource "vappcloud_application_instance" "test" {
     marketplace_application_id = "catalog-test"
     marketplace_version_id     = "version-test"
   }
-  placement = [
-    {
-      vmm_id        = "vmm-default"
-      replica_count = 0
-    },
-    {
-      vmm_id        = vappcloud_vmm.test.id
-      replica_count = %d
-    }
-  ]
+  pool      = "general"
+  replicas  = %d
+  cpu_cores = 0.5
+  memory_mb = 512
+
+  topology_spread = {
+    max_skew           = 1
+    when_unsatisfiable = "SCHEDULE_ANYWAY"
+  }
 }
 
 data "vappcloud_accounts" "all" {
@@ -134,7 +134,9 @@ data "vappcloud_github_repositories" "all" { github_connection_id = "github-test
 					resource.TestCheckResourceAttr("vappcloud_compute_instance.test", "state", "running"),
 					resource.TestCheckResourceAttr("vappcloud_vmm.test", "management", "terraform"),
 					resource.TestCheckResourceAttr("vappcloud_application_instance.test", "desired_replicas", "1"),
-					resource.TestCheckResourceAttr("vappcloud_application_instance.test", "placement.0.replica_count", "0"),
+					resource.TestCheckResourceAttr("vappcloud_application_instance.test", "placements.0.vmm_id", "vmm-pool-member"),
+					resource.TestCheckResourceAttr("vappcloud_application_instance.test", "type", "service"),
+					resource.TestCheckResourceAttr("vappcloud_application_instance.test", "numeric_id", "51"),
 					resource.TestCheckResourceAttr("vappcloud_application_instance.test", "load_balancing_policy", "round_robin"),
 					resource.TestCheckResourceAttr("data.vappcloud_accounts.all", "accounts.#", "1"),
 					resource.TestCheckResourceAttr("data.vappcloud_devices.all", "items.#", "1"),
@@ -162,7 +164,14 @@ data "vappcloud_github_repositories" "all" { github_connection_id = "github-test
 					resource.TestCheckResourceAttr("vappcloud_device.test", "resource_version", "2"),
 					resource.TestCheckResourceAttr("vappcloud_compute_instance.test", "resource_version", "2"),
 					resource.TestCheckResourceAttr("vappcloud_vmm.test", "resource_version", "2"),
-					resource.TestCheckResourceAttr("vappcloud_application_instance.test", "resource_version", "2"),
+					// Metadata and replica count are separate PATCHes (the API refuses to mix them).
+					resource.TestCheckResourceAttr("vappcloud_application_instance.test", "resource_version", "3"),
+					func(_ *terraform.State) error {
+						if api.appUpdates != 2 {
+							return fmt.Errorf("application updates = %d, want 2 (metadata, replicas)", api.appUpdates)
+						}
+						return nil
+					},
 					resource.TestCheckResourceAttr("vappcloud_application_instance.test", "desired_replicas", "2"),
 					resource.TestCheckResourceAttr("vappcloud_application_instance.test", "secret_ids.#", "1"),
 				),
@@ -185,6 +194,8 @@ data "vappcloud_github_repositories" "all" { github_connection_id = "github-test
 				ImportState:       true,
 				ImportStateId:     "prj-test/app-test",
 				ImportStateVerify: true,
+				// Install intent is not returned by the API.
+				ImportStateVerifyIgnore: []string{"pool", "type", "cpu_cores", "memory_mb", "topology_spread"},
 			},
 		},
 	})

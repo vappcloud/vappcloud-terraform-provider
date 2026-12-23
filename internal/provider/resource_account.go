@@ -86,6 +86,7 @@ func (r *accountResource) Create(ctx context.Context, req resource.CreateRequest
 		func(id string) string { return "/v1/accounts/" + client.Escape(id) },
 		&resp.Diagnostics,
 	) {
+		keepFailedCreate(ctx, &resp.State, &result, func(account client.Account) string { return account.ID }, types.StringNull(), &resp.Diagnostics)
 		return
 	}
 	accountToState(result.Resource, &plan)

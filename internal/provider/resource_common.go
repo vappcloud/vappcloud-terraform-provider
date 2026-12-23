@@ -330,3 +330,30 @@ func addMutationDiagnostic(diagnostics *diag.Diagnostics, action string, err err
 	}
 	diagnostics.AddError("Unable to "+action+" VAppCloud resource", fmt.Sprintf("%v", err))
 }
+
+// keepFailedCreate records a resource the API accepted whose create operation
+// then failed or timed out. Without it the resource exists but is absent from
+// state (an orphan); with it Terraform stores it as tainted and the next apply
+// destroys and re-creates it. accountID is null for resources without one.
+func keepFailedCreate[T any](
+	ctx context.Context,
+	state *tfsdk.State,
+	result *client.Mutation[T],
+	resourceID func(T) string,
+	accountID types.String,
+	diagnostics *diag.Diagnostics,
+) {
+	id := resourceID(result.Resource)
+	if id == "" {
+		id = result.Operation.ResourceID
+	}
+	if id == "" {
+		return
+	}
+	diagnostics.Append(state.SetAttribute(ctx, path.Root("id"), id)...)
+	if !accountID.IsNull() && !accountID.IsUnknown() {
+		diagnostics.Append(state.SetAttribute(ctx, path.Root("account_id"), accountID)...)
+	}
+	diagnostics.AddWarning("Resource kept as tainted",
+		"VAppCloud accepted "+id+" but its operation did not complete; it was saved as tainted so the next apply replaces it.")
+}
