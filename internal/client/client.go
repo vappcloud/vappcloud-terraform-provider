@@ -543,11 +543,15 @@ func IsFailedPrecondition(err error) bool {
 	return errors.As(err, &apiErr) && apiErr.Code == "FAILED_PRECONDITION"
 }
 
+// IsVersionConflict reports an optimistic-concurrency refusal (ABORTED, 409,
+// 412): re-read and retry is safe. FAILED_PRECONDITION is never one: it means
+// the resource's state refuses the change (dependents, an operation in
+// flight), and re-sending a destructive request with a fresh key could repeat
+// work a saga already started.
 func IsVersionConflict(err error) bool {
 	var apiErr *APIError
-	return errors.As(err, &apiErr) &&
+	return errors.As(err, &apiErr) && apiErr.Code != "FAILED_PRECONDITION" &&
 		(apiErr.StatusCode == http.StatusConflict ||
 			apiErr.StatusCode == http.StatusPreconditionFailed ||
-			apiErr.Code == "ABORTED" ||
-			apiErr.Code == "FAILED_PRECONDITION")
+			apiErr.Code == "ABORTED")
 }
