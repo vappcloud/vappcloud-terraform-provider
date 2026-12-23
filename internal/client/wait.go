@@ -12,7 +12,8 @@ import (
 
 func operationPath(operationID string) string {
 	switch {
-	case strings.HasPrefix(operationID, "op-cmp-"):
+	// op-mdv-: the managed-device destroy saga that a compute delete runs.
+	case strings.HasPrefix(operationID, "op-cmp-"), strings.HasPrefix(operationID, "op-mdv-"):
 		return "/v1/compute-operations/" + Escape(operationID)
 	case strings.HasPrefix(operationID, "op-app-"):
 		return "/v1/application-operations/" + Escape(operationID)

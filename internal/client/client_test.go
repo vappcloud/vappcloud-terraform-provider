@@ -172,6 +172,7 @@ func TestOperationPath(t *testing.T) {
 	cases := map[string]string{
 		"op-cmp-123": "/v1/compute-operations/op-cmp-123",
 		"op-app-456": "/v1/application-operations/op-app-456",
+		"op-mdv-789": "/v1/compute-operations/op-mdv-789",
 		"uuid-vmm":   "/v1/operations/uuid-vmm",
 	}
 	for operationID, want := range cases {
