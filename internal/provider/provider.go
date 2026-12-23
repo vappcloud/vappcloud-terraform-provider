@@ -334,6 +334,7 @@ func (p *vappcloudProvider) DataSources(_ context.Context) []func() datasource.D
 		NewApplicationInstancesDataSource,
 		NewApplicationInstanceDataSource,
 		NewOperationDataSource,
+		NewZonesDataSource,
 	}
 }
 
