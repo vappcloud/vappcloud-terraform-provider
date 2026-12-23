@@ -716,3 +716,24 @@ func TestListAllFollowsPageToken(t *testing.T) {
 		t.Fatalf("unexpected paginated result: requests=%d items=%+v", requests.Load(), items)
 	}
 }
+
+func TestIsVersionConflict(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		err  *APIError
+		want bool
+	}{
+		{&APIError{StatusCode: http.StatusConflict, Code: "ABORTED"}, true},
+		{&APIError{StatusCode: http.StatusPreconditionFailed}, true},
+		{&APIError{StatusCode: http.StatusBadRequest, Code: "ABORTED"}, true},
+		// The resource's state refuses the change; retrying with a fresh key is unsafe.
+		{&APIError{StatusCode: http.StatusBadRequest, Code: "FAILED_PRECONDITION"}, false},
+		{&APIError{StatusCode: http.StatusConflict, Code: "FAILED_PRECONDITION"}, false},
+		{&APIError{StatusCode: http.StatusNotFound, Code: "NOT_FOUND"}, false},
+	}
+	for _, tc := range cases {
+		if got := IsVersionConflict(tc.err); got != tc.want {
+			t.Errorf("IsVersionConflict(%d %s) = %v, want %v", tc.err.StatusCode, tc.err.Code, got, tc.want)
+		}
+	}
+}

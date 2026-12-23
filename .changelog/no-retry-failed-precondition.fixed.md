@@ -1,0 +1,1 @@
+Mutations refused with `FAILED_PRECONDITION` are no longer re-read and re-sent as version conflicts. Replacing a `vappcloud_compute_instance` re-sent the delete with a new idempotency key while the managed-device destroy was running, which then failed the fence (`COMPUTE_CREATE_FENCE_LOST`).

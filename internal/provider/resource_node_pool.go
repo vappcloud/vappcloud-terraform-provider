@@ -422,7 +422,7 @@ func (r *nodePoolResource) withFreshVersion(ctx context.Context, accountID, id s
 			return err
 		}
 		err := mutate(current.ResourceVersion)
-		if !client.IsVersionConflict(err) || client.IsFailedPrecondition(err) || attempt == 2 {
+		if !client.IsVersionConflict(err) || attempt == 2 {
 			return err
 		}
 	}
