@@ -13,9 +13,12 @@ func clearCredentialEnvironment(t *testing.T) {
 	for _, name := range []string{
 		"VAPPCLOUD_ACCESS_KEY_ID", "VAPPCLOUD_SECRET_ACCESS_KEY", "VAPPCLOUD_SESSION_TOKEN",
 		"VAPPCLOUD_CREDENTIAL_PROCESS", "VAPPCLOUD_WEB_IDENTITY_TOKEN_FILE", "VAPPCLOUD_ROLE_ARN",
+		"VAPPCLOUD_PROFILE", "VAPPCLOUD_API_URL",
 	} {
 		t.Setenv(name, "")
 	}
+	// Never read the developer's own vappctl profiles (~/.vappcloud).
+	t.Setenv("VAPPCLOUD_CONFIG_DIR", t.TempDir())
 }
 
 func hasError(diagnostics diag.Diagnostics, summary string) bool {

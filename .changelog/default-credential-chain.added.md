@@ -1,0 +1,1 @@
+The provider now falls back to the vappctl profile when no other credentials are configured: after `vappctl login`, an empty `provider "vappcloud" {}` signs with the `default` profile (or the new `profile` attribute / `VAPPCLOUD_PROFILE`) through `vappctl sso credential-process`, and takes `api_url` from the profile.
