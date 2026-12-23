@@ -1,0 +1,1 @@
+`vappcloud_node_pool` delete now waits out `FAILED_PRECONDITION` (the API refuses while an application install intent still references the pool), so destroying an app and its pool in one apply no longer fails.
