@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"errors"
 	"net/http"
 	"testing"
 
@@ -17,7 +18,7 @@ func TestMutateWithVersionRetryDoesNotRepeatFailedPrecondition(t *testing.T) {
 		calls++
 		return refused
 	})
-	if calls != 1 || err != refused {
+	if calls != 1 || !errors.Is(err, refused) {
 		t.Fatalf("calls = %d, err = %v; want 1 call returning the refusal", calls, err)
 	}
 	calls = 0
