@@ -64,6 +64,7 @@ type acceptanceAPI struct {
 	devices     map[string]client.Device
 	computes    map[string]client.ComputeInstance
 	apps        map[string]client.ApplicationInstance
+	appUpdates  int
 	operations  map[string]client.Operation
 	clock       int64
 	conflictVMM bool
@@ -420,21 +421,38 @@ func newAcceptanceServer(t *testing.T) (*httptest.Server, *acceptanceAPI) {
 				Name                string                   `json:"name"`
 				Description         string                   `json:"description"`
 				Source              client.ApplicationSource `json:"source"`
-				Placements          []client.Placement       `json:"placements"`
+				Placements          json.RawMessage          `json:"placements"`
 				SecretIDs           []string                 `json:"secret_ids"`
 				LoadBalancingPolicy string                   `json:"load_balancing_policy"`
+				ContractVersion     string                   `json:"contract_version"`
+				Type                string                   `json:"type"`
+				Replicas            int64                    `json:"replicas"`
+				CPUCores            float64                  `json:"cpu_cores"`
+				MemoryMB            int64                    `json:"memory_mb"`
+				Pool                string                   `json:"pool"`
+				PoolSelector        *struct {
+					MatchLabels map[string]string `json:"match_labels"`
+				} `json:"pool_selector"`
 			}
 			_ = json.NewDecoder(r.Body).Decode(&in)
-			now := api.now()
-			desired := int64(0)
-			for _, placement := range in.Placements {
-				desired += placement.ReplicaCount
+			// Mirrors parsePoolInstallIntent (apps/application): placements is a
+			// reserved field and only the v3 pool contract is accepted.
+			switch {
+			case in.ContractVersion != "vapp.app.pool/v3" || len(in.Placements) > 0:
+				http.Error(w, `{"code":"FAILED_PRECONDITION","message":"expected vapp.app.pool/v3"}`, http.StatusBadRequest)
+				return
+			case (in.Pool == "") == (in.PoolSelector == nil) || in.Type != "service" ||
+				in.Replicas < 1 || in.CPUCores <= 0 || in.MemoryMB < 1:
+				http.Error(w, `{"code":"INVALID_ARGUMENT","message":"invalid pool install intent"}`, http.StatusBadRequest)
+				return
 			}
+			now := api.now()
 			app := client.ApplicationInstance{
 				ID: "app-test", AccountID: in.AccountID, Name: in.Name, Description: in.Description,
-				Source: in.Source, Placements: in.Placements, SecretIDs: in.SecretIDs,
+				Source: in.Source, SecretIDs: in.SecretIDs,
+				Placements:          []client.Placement{{VMMID: "vmm-pool-member", ReplicaCount: in.Replicas}},
 				LoadBalancingPolicy: in.LoadBalancingPolicy,
-				State:               "running", ReadyReplicas: desired, DesiredReplicas: desired,
+				State:               "running", ReadyReplicas: in.Replicas, DesiredReplicas: in.Replicas,
 				ResourceVersion: 1, CreatedAt: now, UpdatedAt: now,
 			}
 			op := succeededOperation(api, "application.create", app.ID)
@@ -456,26 +474,41 @@ func newAcceptanceServer(t *testing.T) (*httptest.Server, *acceptanceAPI) {
 					return
 				}
 				var in struct {
-					Name            string             `json:"name"`
-					Description     string             `json:"description"`
-					Placements      []client.Placement `json:"placements"`
-					SecretIDs       []string           `json:"secret_ids"`
-					ResourceVersion client.Version     `json:"resource_version"`
+					Name            *string         `json:"name"`
+					Description     *string         `json:"description"`
+					SecretIDs       []string        `json:"secret_ids"`
+					ReplicaCount    *int64          `json:"replica_count"`
+					CPUCores        *float64        `json:"cpu_cores"`
+					MemoryMB        *int64          `json:"memory_mb"`
+					Placements      json.RawMessage `json:"placements"`
+					ResourceVersion client.Version  `json:"resource_version"`
 				}
 				_ = json.NewDecoder(r.Body).Decode(&in)
+				metadata := in.Name != nil || in.Description != nil || len(in.SecretIDs) > 0
+				template := in.CPUCores != nil || in.MemoryMB != nil
+				groups := 0
+				for _, set := range []bool{metadata, template, in.ReplicaCount != nil} {
+					if set {
+						groups++
+					}
+				}
+				// Mirrors updateV1Application: one change group per request.
+				if len(in.Placements) > 0 || groups != 1 {
+					http.Error(w, `{"code":"INVALID_ARGUMENT","message":"change metadata, template and replica count separately"}`, http.StatusBadRequest)
+					return
+				}
 				if in.ResourceVersion != app.ResourceVersion {
 					http.Error(w, `{"code":"ABORTED","message":"resource version conflict"}`, http.StatusConflict)
 					return
 				}
-				app.Name = in.Name
-				app.Description = in.Description
-				app.Placements = in.Placements
-				app.SecretIDs = in.SecretIDs
-				app.DesiredReplicas = 0
-				for _, placement := range app.Placements {
-					app.DesiredReplicas += placement.ReplicaCount
+				if metadata {
+					app.Name, app.Description, app.SecretIDs = deref(in.Name), deref(in.Description), in.SecretIDs
 				}
-				app.ReadyReplicas = app.DesiredReplicas
+				if in.ReplicaCount != nil {
+					app.DesiredReplicas, app.ReadyReplicas = *in.ReplicaCount, *in.ReplicaCount
+					app.Placements = []client.Placement{{VMMID: "vmm-pool-member", ReplicaCount: *in.ReplicaCount}}
+				}
+				api.appUpdates++
 				app.ResourceVersion++
 				app.UpdatedAt = api.now()
 				op := succeededOperation(api, "application.update", app.ID)
@@ -581,4 +614,11 @@ func providerFactories() map[string]func() (tfprotov6.ProviderServer, error) {
 	return map[string]func() (tfprotov6.ProviderServer, error){
 		"vappcloud": providerserver.NewProtocol6WithError(New("test")()),
 	}
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }

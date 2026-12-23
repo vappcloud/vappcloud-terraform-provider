@@ -9,14 +9,16 @@ import (
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework-timetypes/timetypes"
+	"github.com/hashicorp/terraform-plugin-framework-validators/float64validator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
-	"github.com/hashicorp/terraform-plugin-framework-validators/listvalidator"
+	"github.com/hashicorp/terraform-plugin-framework-validators/mapvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/mapplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/objectplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
@@ -36,7 +38,14 @@ type applicationInstanceResourceModel struct {
 	Name                types.String      `tfsdk:"name"`
 	Description         types.String      `tfsdk:"description"`
 	Source              types.Object      `tfsdk:"source"`
-	Placements          types.List        `tfsdk:"placement"`
+	Type                types.String      `tfsdk:"type"`
+	Pool                types.String      `tfsdk:"pool"`
+	PoolSelector        types.Map         `tfsdk:"pool_selector"`
+	TopologySpread      types.Object      `tfsdk:"topology_spread"`
+	Replicas            types.Int64       `tfsdk:"replicas"`
+	CPUCores            types.Float64     `tfsdk:"cpu_cores"`
+	MemoryMB            types.Int64       `tfsdk:"memory_mb"`
+	Placements          types.List        `tfsdk:"placements"`
 	SecretIDs           types.Set         `tfsdk:"secret_ids"`
 	LoadBalancingPolicy types.String      `tfsdk:"load_balancing_policy"`
 	State               types.String      `tfsdk:"state"`
@@ -60,9 +69,9 @@ type sourceModel struct {
 	Ref                      types.String `tfsdk:"ref"`
 }
 
-type placementModel struct {
-	VMMID        types.String `tfsdk:"vmm_id"`
-	ReplicaCount types.Int64  `tfsdk:"replica_count"`
+type topologySpreadModel struct {
+	MaxSkew           types.Int64  `tfsdk:"max_skew"`
+	WhenUnsatisfiable types.String `tfsdk:"when_unsatisfiable"`
 }
 
 var sourceAttributeTypes = map[string]attr.Type{
@@ -79,16 +88,39 @@ var placementAttributeTypes = map[string]attr.Type{
 	"replica_count": types.Int64Type,
 }
 
+// applicationPoolContract is the install contract CreateV1ApplicationInstance
+// accepts; the older per-VMM placements field is reserved by the API.
+const applicationPoolContract = "vapp.app.pool/v3"
+
 func NewApplicationInstanceResource() resource.Resource { return &applicationInstanceResource{} }
 
 func (r *applicationInstanceResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
 	resp.TypeName = req.ProviderTypeName + "_application_instance"
 }
 
+// The API does not echo install intent, so an imported instance has these
+// attributes null in state. Replace only when a known prior value changes.
+func replaceIfStateKnown(req planmodifier.StringRequest, resp *stringplanmodifier.RequiresReplaceIfFuncResponse) {
+	resp.RequiresReplace = !req.StateValue.IsNull()
+}
+
+func replaceMapIfStateKnown(_ context.Context, req planmodifier.MapRequest, resp *mapplanmodifier.RequiresReplaceIfFuncResponse) {
+	resp.RequiresReplace = !req.StateValue.IsNull()
+}
+
+func replaceObjectIfStateKnown(_ context.Context, req planmodifier.ObjectRequest, resp *objectplanmodifier.RequiresReplaceIfFuncResponse) {
+	resp.RequiresReplace = !req.StateValue.IsNull()
+}
+
 func (r *applicationInstanceResource) Schema(ctx context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
+	replace := []planmodifier.String{stringplanmodifier.RequiresReplaceIf(
+		func(_ context.Context, req planmodifier.StringRequest, resp *stringplanmodifier.RequiresReplaceIfFuncResponse) {
+			replaceIfStateKnown(req, resp)
+		}, "Changing this replaces the application.", "Changing this replaces the application.")}
 	resp.Schema = schema.Schema{
-		Version:             0,
-		MarkdownDescription: "A marketplace or GitHub application deployed explicitly to one or more VMMs.",
+		Version: 0,
+		MarkdownDescription: "A marketplace or GitHub application installed onto a node pool (`vappcloud_node_pool`). " +
+			"The platform places replicas on the pool's members; `placements` reports where they run.",
 		Attributes: withCommon(map[string]schema.Attribute{
 			"account_id":  immutableString("Owning account ID."),
 			"name":        schema.StringAttribute{Required: true, MarkdownDescription: "Application instance name."},
@@ -109,27 +141,62 @@ func (r *applicationInstanceResource) Schema(ctx context.Context, _ resource.Sch
 				},
 				PlanModifiers: []planmodifier.Object{objectplanmodifier.RequiresReplace()},
 			},
-			"placement": schema.ListNestedAttribute{
-				Required:            true,
-				MarkdownDescription: "Target VMM membership. A single placement requires at least one replica. Multiple placements may use zero for service-ingress VMMs, but their total replica count must be positive.",
-				Validators:          []validator.List{listvalidator.SizeAtLeast(1)},
-				NestedObject: schema.NestedAttributeObject{
-					Attributes: map[string]schema.Attribute{
-						"vmm_id": schema.StringAttribute{
-							Required:            true,
-							MarkdownDescription: "Target VMM ID. Changing placement identity replaces the deployment.",
-							Validators:          []validator.String{stringvalidator.LengthAtLeast(1)},
-							PlanModifiers: []planmodifier.String{
-								stringplanmodifier.RequiresReplace(),
-							},
-						},
-						"replica_count": schema.Int64Attribute{
-							Required:            true,
-							Validators:          []validator.Int64{int64validator.AtLeast(0)},
-							MarkdownDescription: "Replicas placed on this VMM. Zero makes a distributed member service ingress without a container or workload capacity reservation.",
-						},
+			"type": schema.StringAttribute{
+				Optional: true, Computed: true, Default: stringdefault.StaticString("service"), PlanModifiers: replace,
+				MarkdownDescription: "Application type. Only `service` is supported by this provider version.",
+				Validators:          []validator.String{stringvalidator.OneOf("service")},
+			},
+			"pool": schema.StringAttribute{
+				Optional: true, PlanModifiers: replace,
+				MarkdownDescription: "Name of the node pool in this account to install onto. Set exactly one of `pool` or `pool_selector`.",
+				Validators: []validator.String{
+					stringvalidator.LengthBetween(1, 128),
+					stringvalidator.ExactlyOneOf(path.MatchRoot("pool"), path.MatchRoot("pool_selector")),
+				},
+			},
+			"pool_selector": schema.MapAttribute{
+				Optional: true, ElementType: types.StringType,
+				PlanModifiers: []planmodifier.Map{mapplanmodifier.RequiresReplaceIf(replaceMapIfStateKnown,
+					"Changing this replaces the application.", "Changing this replaces the application.")},
+				MarkdownDescription: "Node pool labels (`key = value`) that select the target pools.",
+				Validators:          []validator.Map{mapvalidator.SizeBetween(1, 64)},
+			},
+			"topology_spread": schema.SingleNestedAttribute{
+				Optional:            true,
+				MarkdownDescription: "How replicas spread across pool members.",
+				PlanModifiers: []planmodifier.Object{objectplanmodifier.RequiresReplaceIf(replaceObjectIfStateKnown,
+					"Changing this replaces the application.", "Changing this replaces the application.")},
+				Attributes: map[string]schema.Attribute{
+					"max_skew": schema.Int64Attribute{
+						Required: true, Validators: []validator.Int64{int64validator.AtLeast(1)},
+						MarkdownDescription: "Maximum replica difference between members.",
+					},
+					"when_unsatisfiable": schema.StringAttribute{
+						Required:            true,
+						MarkdownDescription: "`DO_NOT_SCHEDULE` (spread strictly) or `SCHEDULE_ANYWAY`.",
+						Validators:          []validator.String{stringvalidator.OneOf("DO_NOT_SCHEDULE", "SCHEDULE_ANYWAY")},
 					},
 				},
+			},
+			"replicas": schema.Int64Attribute{
+				Required: true, MarkdownDescription: "Desired replica count (1-100). Changed in place.",
+				Validators: []validator.Int64{int64validator.Between(1, 100)},
+			},
+			"cpu_cores": schema.Float64Attribute{
+				Required: true, MarkdownDescription: "CPU cores per replica. Changed in place by a template rollout.",
+				Validators: []validator.Float64{float64validator.AtLeast(0.01)},
+			},
+			"memory_mb": schema.Int64Attribute{
+				Required: true, MarkdownDescription: "Memory per replica in MiB. Changed in place by a template rollout.",
+				Validators: []validator.Int64{int64validator.AtLeast(1)},
+			},
+			"placements": schema.ListNestedAttribute{
+				Computed:            true,
+				MarkdownDescription: "Where the platform placed replicas.",
+				NestedObject: schema.NestedAttributeObject{Attributes: map[string]schema.Attribute{
+					"vmm_id":        schema.StringAttribute{Computed: true},
+					"replica_count": schema.Int64Attribute{Computed: true},
+				}},
 			},
 			"secret_ids": schema.SetAttribute{
 				Optional:            true,
@@ -165,8 +232,7 @@ func (r *applicationInstanceResource) ValidateConfig(ctx context.Context, req re
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	validateApplicationPlacementConfig(config.Placements, &resp.Diagnostics)
-	if resp.Diagnostics.HasError() || config.Source.IsNull() || config.Source.IsUnknown() {
+	if config.Source.IsNull() || config.Source.IsUnknown() {
 		return
 	}
 	var source sourceModel
@@ -192,58 +258,6 @@ func (r *applicationInstanceResource) ValidateConfig(ctx context.Context, req re
 	}
 }
 
-func validateApplicationPlacementConfig(placements types.List, diagnostics *diag.Diagnostics) {
-	if placements.IsNull() || placements.IsUnknown() {
-		return
-	}
-
-	var total int64
-	allCountsKnown := true
-	knownVMMs := make(map[string]struct{}, len(placements.Elements()))
-	for _, element := range placements.Elements() {
-		placement, ok := element.(basetypes.ObjectValue)
-		if !ok || placement.IsNull() || placement.IsUnknown() {
-			allCountsKnown = false
-			continue
-		}
-		attributes := placement.Attributes()
-		if vmmID, ok := attributes["vmm_id"].(basetypes.StringValue); ok && !vmmID.IsNull() && !vmmID.IsUnknown() {
-			value := strings.TrimSpace(vmmID.ValueString())
-			if _, duplicate := knownVMMs[value]; duplicate {
-				diagnostics.AddAttributeError(
-					path.Root("placement"),
-					"Duplicate application placement",
-					fmt.Sprintf("VMM %q can appear only once in placement.", value),
-				)
-				return
-			}
-			knownVMMs[value] = struct{}{}
-		}
-		count, ok := attributes["replica_count"].(basetypes.Int64Value)
-		if !ok || count.IsNull() || count.IsUnknown() {
-			allCountsKnown = false
-			continue
-		}
-		if count.ValueInt64() < 0 {
-			diagnostics.AddAttributeError(
-				path.Root("placement"),
-				"Invalid application replica count",
-				"Every placement replica_count must be zero or greater.",
-			)
-			return
-		}
-		total += count.ValueInt64()
-	}
-
-	if allCountsKnown && total < 1 {
-		diagnostics.AddAttributeError(
-			path.Root("placement"),
-			"Application placement has no replicas",
-			"At least one selected VMM must have a positive replica_count. Zero-count VMMs are service ingress members and cannot form an application by themselves.",
-		)
-	}
-}
-
 // missing reports a value that is null or known-empty. Unknown values (from
 // variables or other resources at validate time) are not missing yet.
 func missing(v types.String) bool {
@@ -264,7 +278,7 @@ func (r *applicationInstanceResource) Create(ctx context.Context, req resource.C
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	source, placements, secretIDs := applicationPlanValues(ctx, plan, &resp.Diagnostics)
+	source, secretIDs := applicationPlanValues(ctx, plan, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -273,9 +287,28 @@ func (r *applicationInstanceResource) Create(ctx context.Context, req resource.C
 		"name":                  plan.Name.ValueString(),
 		"description":           plan.Description.ValueString(),
 		"source":                source,
-		"placements":            placements,
 		"secret_ids":            secretIDs,
 		"load_balancing_policy": plan.LoadBalancingPolicy.ValueString(),
+		"contract_version":      applicationPoolContract,
+		"type":                  plan.Type.ValueString(),
+		"replicas":              plan.Replicas.ValueInt64(),
+		"cpu_cores":             plan.CPUCores.ValueFloat64(),
+		"memory_mb":             plan.MemoryMB.ValueInt64(),
+	}
+	if !plan.Pool.IsNull() {
+		payload["pool"] = plan.Pool.ValueString()
+	} else {
+		labels := map[string]string{}
+		resp.Diagnostics.Append(plan.PoolSelector.ElementsAs(ctx, &labels, false)...)
+		payload["pool_selector"] = map[string]any{"match_labels": labels}
+	}
+	if !plan.TopologySpread.IsNull() {
+		var spread topologySpreadModel
+		resp.Diagnostics.Append(plan.TopologySpread.As(ctx, &spread, basetypes.ObjectAsOptions{})...)
+		payload["topology_spread"] = map[string]any{
+			"max_skew":           spread.MaxSkew.ValueInt64(),
+			"when_unsatisfiable": spread.WhenUnsatisfiable.ValueString(),
+		}
 	}
 	key := createMutationKey(&resp.Diagnostics, "vappcloud_application_instance.create")
 	if resp.Diagnostics.HasError() {
@@ -327,45 +360,75 @@ func (r *applicationInstanceResource) Update(ctx context.Context, req resource.U
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	_, placements, secretIDs := applicationPlanValues(ctx, plan, &resp.Diagnostics)
+	_, secretIDs := applicationPlanValues(ctx, plan, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	var result client.Mutation[client.ApplicationInstance]
+	// The API refuses to mix metadata, the shared template (cpu/memory) and
+	// replica count in one PATCH, so each changed group is its own mutation.
+	var groups []applicationUpdateGroup
+	if !plan.Name.Equal(state.Name) || !plan.Description.Equal(state.Description) || !plan.SecretIDs.Equal(state.SecretIDs) {
+		groups = append(groups, applicationUpdateGroup{"metadata", map[string]any{
+			"name": plan.Name.ValueString(), "description": plan.Description.ValueString(), "secret_ids": secretIDs,
+		}})
+	}
+	if !plan.CPUCores.Equal(state.CPUCores) || !plan.MemoryMB.Equal(state.MemoryMB) {
+		groups = append(groups, applicationUpdateGroup{"template", map[string]any{
+			"cpu_cores": plan.CPUCores.ValueFloat64(), "memory_mb": plan.MemoryMB.ValueInt64(),
+		}})
+	}
+	if !plan.Replicas.Equal(state.Replicas) {
+		groups = append(groups, applicationUpdateGroup{"replicas", map[string]any{"replica_count": plan.Replicas.ValueInt64()}})
+	}
 	id := state.ID.ValueString()
-	mutate := func(version client.Version) error {
-		payload := map[string]any{
-			"name":             plan.Name.ValueString(),
-			"description":      plan.Description.ValueString(),
-			"placements":       placements,
-			"secret_ids":       secretIDs,
-			"resource_version": version,
+	version := client.Version(state.ResourceVersion.ValueInt64())
+	var result client.Mutation[client.ApplicationInstance]
+	result.Resource.ID = id
+	for _, group := range groups {
+		result = client.Mutation[client.ApplicationInstance]{}
+		mutate := func(version client.Version) error {
+			payload := map[string]any{"resource_version": version}
+			for k, v := range group.fields {
+				payload[k] = v
+			}
+			key := mutationKey(&resp.Diagnostics, "vappcloud_application_instance.update."+group.name, id, payload)
+			if resp.Diagnostics.HasError() {
+				return errors.New("unable to derive idempotency key")
+			}
+			return r.client.Do(ctx, http.MethodPatch, "/v1/application-instances/"+client.Escape(id), payload, &result, key)
 		}
-		key := mutationKey(&resp.Diagnostics, "vappcloud_application_instance.update", id, payload)
-		if resp.Diagnostics.HasError() {
-			return errors.New("unable to derive idempotency key")
+		err := mutateWithVersionRetry(version, func() (client.Version, error) {
+			var current client.ApplicationInstance
+			err := r.client.Do(ctx, http.MethodGet, "/v1/application-instances/"+client.Escape(id), nil, &current, "")
+			return current.ResourceVersion, err
+		}, mutate)
+		if err != nil {
+			addMutationDiagnostic(&resp.Diagnostics, "update ("+group.name+")", err)
+			return
 		}
-		return r.client.Do(ctx, http.MethodPatch, "/v1/application-instances/"+client.Escape(id), payload, &result, key)
+		if !completeMutation(ctx, r.client, &result, timeout,
+			func(application client.ApplicationInstance) string { return application.ID },
+			func(id string) string { return "/v1/application-instances/" + client.Escape(id) },
+			&resp.Diagnostics,
+		) {
+			return
+		}
+		version = result.Resource.ResourceVersion
 	}
-	err := mutateWithVersionRetry(client.Version(state.ResourceVersion.ValueInt64()), func() (client.Version, error) {
-		var current client.ApplicationInstance
-		err := r.client.Do(ctx, http.MethodGet, "/v1/application-instances/"+client.Escape(id), nil, &current, "")
-		return current.ResourceVersion, err
-	}, mutate)
-	if err != nil {
-		addMutationDiagnostic(&resp.Diagnostics, "update", err)
-		return
-	}
-	if !completeMutation(ctx, r.client, &result, timeout,
-		func(application client.ApplicationInstance) string { return application.ID },
-		func(id string) string { return "/v1/application-instances/" + client.Escape(id) },
-		&resp.Diagnostics,
-	) {
-		return
+	if len(groups) == 0 {
+		if err := r.client.Do(ctx, http.MethodGet, "/v1/application-instances/"+client.Escape(id), nil, &result.Resource, ""); err != nil {
+			resp.Diagnostics.AddError("Unable to read VAppCloud resource", err.Error())
+			return
+		}
 	}
 	applicationToState(result.Resource, &plan, &resp.Diagnostics)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 	setResourceIdentity(ctx, resp.Identity, plan.ID.ValueString(), plan.AccountID.ValueString(), &resp.Diagnostics)
+}
+
+type applicationUpdateGroup struct {
+	name   string
+	fields map[string]any
 }
 
 func (r *applicationInstanceResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
@@ -435,7 +498,7 @@ func applicationPlanValues(
 	ctx context.Context,
 	plan applicationInstanceResourceModel,
 	diagnostics *diag.Diagnostics,
-) (client.ApplicationSource, []client.Placement, []string) {
+) (client.ApplicationSource, []string) {
 	var sourceModelValue sourceModel
 	diagnostics.Append(plan.Source.As(ctx, &sourceModelValue, basetypes.ObjectAsOptions{})...)
 	source := client.ApplicationSource{
@@ -446,74 +509,11 @@ func applicationPlanValues(
 		Repository:         sourceModelValue.Repository.ValueString(),
 		Ref:                sourceModelValue.Ref.ValueString(),
 	}
-	var placementValues []placementModel
-	diagnostics.Append(plan.Placements.ElementsAs(ctx, &placementValues, false)...)
-	placements := make([]client.Placement, 0, len(placementValues))
-	for _, placement := range placementValues {
-		placements = append(placements, client.Placement{
-			VMMID: placement.VMMID.ValueString(), ReplicaCount: placement.ReplicaCount.ValueInt64(),
-		})
-	}
-	validateResolvedApplicationPlacements(placements, diagnostics)
-	var secretValues []string
+	secretValues := []string{}
 	if !plan.SecretIDs.IsNull() && !plan.SecretIDs.IsUnknown() {
 		diagnostics.Append(plan.SecretIDs.ElementsAs(ctx, &secretValues, false)...)
 	}
-	return source, placements, secretValues
-}
-
-func validateResolvedApplicationPlacements(placements []client.Placement, diagnostics *diag.Diagnostics) {
-	if diagnostics.HasError() {
-		return
-	}
-	if len(placements) == 0 {
-		diagnostics.AddAttributeError(
-			path.Root("placement"),
-			"Application placement is empty",
-			"At least one VMM placement is required.",
-		)
-		return
-	}
-
-	var total int64
-	knownVMMs := make(map[string]struct{}, len(placements))
-	for _, placement := range placements {
-		vmmID := strings.TrimSpace(placement.VMMID)
-		if vmmID == "" {
-			diagnostics.AddAttributeError(
-				path.Root("placement"),
-				"Invalid application placement VMM",
-				"Every placement must contain a non-empty vmm_id.",
-			)
-			return
-		}
-		if _, duplicate := knownVMMs[vmmID]; duplicate {
-			diagnostics.AddAttributeError(
-				path.Root("placement"),
-				"Duplicate application placement",
-				fmt.Sprintf("VMM %q can appear only once in placement.", vmmID),
-			)
-			return
-		}
-		knownVMMs[vmmID] = struct{}{}
-		if placement.ReplicaCount < 0 {
-			diagnostics.AddAttributeError(
-				path.Root("placement"),
-				"Invalid application replica count",
-				"Every placement replica_count must be zero or greater.",
-			)
-			return
-		}
-		total += placement.ReplicaCount
-	}
-
-	if total < 1 {
-		diagnostics.AddAttributeError(
-			path.Root("placement"),
-			"Application placement has no replicas",
-			"At least one selected VMM must have a positive replica_count. Zero-count VMMs are service ingress members and cannot form an application by themselves.",
-		)
-	}
+	return source, secretValues
 }
 
 func applicationToState(instance client.ApplicationInstance, state *applicationInstanceResourceModel, diagnostics interface {
@@ -560,8 +560,14 @@ func applicationToState(instance client.ApplicationInstance, state *applicationI
 		diagnostics.Append(secretDiags...)
 		state.SecretIDs = secrets
 	}
+	// The API does not return the install intent (pool, type, cpu_cores,
+	// memory_mb, topology_spread); those stay as configured. desired_replicas
+	// is the live count.
 	state.State = types.StringValue(instance.State)
 	state.ReadyReplicas = types.Int64Value(instance.ReadyReplicas)
+	if state.Replicas.IsNull() {
+		state.Replicas = types.Int64Value(instance.DesiredReplicas)
+	}
 	state.DesiredReplicas = types.Int64Value(instance.DesiredReplicas)
 	state.LoadBalancingPolicy = types.StringValue(instance.LoadBalancingPolicy)
 	state.ResourceVersion = types.Int64Value(instance.ResourceVersion.Int64())
