@@ -245,6 +245,11 @@ func iamPolicyVersionToState(ctx context.Context, version client.IAMPolicyVersio
 		state.Statements = policyStatementModels(ctx, statements, diagnostics)
 	}
 	state.IsDefault = types.BoolValue(version.IsDefault)
+	// set_as_default is a request flag the API does not return. After import it
+	// is null; take it from is_default so the next plan has nothing to change.
+	if state.SetAsDefault.IsNull() || state.SetAsDefault.IsUnknown() {
+		state.SetAsDefault = types.BoolValue(version.IsDefault)
+	}
 	state.CreatedAt = formatRFC3339(version.CreatedAt)
 }
 
