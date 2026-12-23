@@ -394,3 +394,15 @@ type NodePoolZoneStatus struct {
 	Wanted int64   `json:"wanted"`
 	Reason string  `json:"reason"`
 }
+
+// ZoneList is GET /zones (device service; int64 ids arrive quoted).
+type ZoneList struct {
+	Zones []Zone `json:"zones"`
+}
+
+type Zone struct {
+	ID     Version `json:"id"`
+	Name   string  `json:"name"`
+	Kind   string  `json:"kind"`
+	Region string  `json:"region"`
+}
