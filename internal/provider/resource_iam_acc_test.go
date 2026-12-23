@@ -365,7 +365,6 @@ resource "vappcloud_iam_policy_attachment" "operators" {
 			},
 			{
 				ResourceName: "vappcloud_iam_policy_version.audit", ImportState: true, ImportStateVerify: true,
-				ImportStateVerifyIgnore: []string{"set_as_default"},
 			},
 			{ResourceName: "vappcloud_iam_group.operators", ImportState: true, ImportStateVerify: true},
 			{ResourceName: "vappcloud_iam_policy_attachment.operators", ImportState: true, ImportStateVerify: true},
