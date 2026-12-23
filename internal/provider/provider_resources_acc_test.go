@@ -136,6 +136,7 @@ data "vappcloud_github_repositories" "all" { github_connection_id = "github-test
 					resource.TestCheckResourceAttr("vappcloud_application_instance.test", "desired_replicas", "1"),
 					resource.TestCheckResourceAttr("vappcloud_application_instance.test", "placements.0.vmm_id", "vmm-pool-member"),
 					resource.TestCheckResourceAttr("vappcloud_application_instance.test", "type", "service"),
+					resource.TestCheckResourceAttr("vappcloud_application_instance.test", "numeric_id", "51"),
 					resource.TestCheckResourceAttr("vappcloud_application_instance.test", "load_balancing_policy", "round_robin"),
 					resource.TestCheckResourceAttr("data.vappcloud_accounts.all", "accounts.#", "1"),
 					resource.TestCheckResourceAttr("data.vappcloud_devices.all", "items.#", "1"),

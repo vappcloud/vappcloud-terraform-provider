@@ -141,6 +141,7 @@ type ApplicationSource struct {
 
 type ApplicationInstance struct {
 	ID                  string            `json:"id"`
+	NumericID           int64             `json:"numericId,omitempty"`
 	AccountID           string            `json:"accountId"`
 	Name                string            `json:"name"`
 	Description         string            `json:"description,omitempty"`
@@ -337,6 +338,7 @@ type NodePool struct {
 	Limits          NodePoolLimits              `json:"limits"`
 	Disruption      NodePoolDisruption          `json:"disruption"`
 	Members         []NodePoolMember            `json:"members"`
+	ZoneStatuses    []NodePoolZoneStatus        `json:"zoneStatuses"`
 	Cordoned        bool                        `json:"cordoned"`
 	LimitReason     string                      `json:"limitReason"`
 }
@@ -383,4 +385,12 @@ type NodePoolMember struct {
 	ZoneID   Version `json:"zoneId"`
 	DeviceID int64   `json:"deviceId"`
 	VMMID    string  `json:"vmmId"`
+}
+
+type NodePoolZoneStatus struct {
+	ZoneID Version `json:"zoneId"`
+	Name   string  `json:"name"`
+	Ready  int64   `json:"ready"`
+	Wanted int64   `json:"wanted"`
+	Reason string  `json:"reason"`
 }

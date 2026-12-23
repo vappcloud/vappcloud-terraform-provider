@@ -450,7 +450,7 @@ func newAcceptanceServer(t *testing.T) (*httptest.Server, *acceptanceAPI) {
 			}
 			now := api.now()
 			app := client.ApplicationInstance{
-				ID: "app-test", AccountID: in.AccountID, Name: in.Name, Description: in.Description,
+				ID: "app-test", NumericID: 51, AccountID: in.AccountID, Name: in.Name, Description: in.Description,
 				Source: in.Source, SecretIDs: in.SecretIDs,
 				Placements:          []client.Placement{{VMMID: "vmm-pool-member", ReplicaCount: in.Replicas}},
 				LoadBalancingPolicy: in.LoadBalancingPolicy,

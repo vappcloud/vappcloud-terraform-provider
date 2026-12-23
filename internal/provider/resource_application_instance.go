@@ -18,6 +18,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/mapplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/objectplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
@@ -34,6 +35,7 @@ type applicationInstanceResource struct{ resourceBase }
 
 type applicationInstanceResourceModel struct {
 	ID                  types.String      `tfsdk:"id"`
+	NumericID           types.Int64       `tfsdk:"numeric_id"`
 	AccountID           types.String      `tfsdk:"account_id"`
 	Name                types.String      `tfsdk:"name"`
 	Description         types.String      `tfsdk:"description"`
@@ -122,7 +124,12 @@ func (r *applicationInstanceResource) Schema(ctx context.Context, _ resource.Sch
 		MarkdownDescription: "A marketplace or GitHub application installed onto a node pool (`vappcloud_node_pool`). " +
 			"The platform places replicas on the pool's members; `placements` reports where they run.",
 		Attributes: withCommon(map[string]schema.Attribute{
-			"account_id":  immutableString("Owning account ID."),
+			"account_id": immutableString("Owning account ID."),
+			"numeric_id": schema.Int64Attribute{
+				Computed: true, PlanModifiers: []planmodifier.Int64{int64planmodifier.UseStateForUnknown()},
+				MarkdownDescription: "Account-scoped numeric ID. Use it as `target_id` of a `vappcloud_security_group_attachment` " +
+					"with `target_type = \"application_instance\"`. Null when the API does not report it.",
+			},
 			"name":        schema.StringAttribute{Required: true, MarkdownDescription: "Application instance name."},
 			"description": schema.StringAttribute{Optional: true, MarkdownDescription: "Mutable description."},
 			"source": schema.SingleNestedAttribute{
@@ -373,7 +380,10 @@ func (r *applicationInstanceResource) Update(ctx context.Context, req resource.U
 			"name": plan.Name.ValueString(), "description": plan.Description.ValueString(), "secret_ids": secretIDs,
 		}})
 	}
-	if !plan.CPUCores.Equal(state.CPUCores) || !plan.MemoryMB.Equal(state.MemoryMB) {
+	// After import the API has not told us cpu/memory (state is null): adopt the
+	// configuration instead of rolling the template.
+	importedTemplate := state.CPUCores.IsNull() && state.MemoryMB.IsNull()
+	if !importedTemplate && (!plan.CPUCores.Equal(state.CPUCores) || !plan.MemoryMB.Equal(state.MemoryMB)) {
 		groups = append(groups, applicationUpdateGroup{"template", map[string]any{
 			"cpu_cores": plan.CPUCores.ValueFloat64(), "memory_mb": plan.MemoryMB.ValueInt64(),
 		}})
@@ -521,6 +531,10 @@ func applicationToState(instance client.ApplicationInstance, state *applicationI
 	Append(...diag.Diagnostic)
 }) {
 	state.ID = types.StringValue(instance.ID)
+	state.NumericID = types.Int64Null()
+	if instance.NumericID > 0 {
+		state.NumericID = types.Int64Value(instance.NumericID)
+	}
 	state.AccountID = types.StringValue(instance.AccountID)
 	state.Name = types.StringValue(instance.Name)
 	if state.Description.IsNull() && instance.Description == "" {

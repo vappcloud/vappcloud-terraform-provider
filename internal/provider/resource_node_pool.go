@@ -54,6 +54,7 @@ type nodePoolResourceModel struct {
 	LimitReason             types.String               `tfsdk:"limit_reason"`
 	CreatedAt               types.String               `tfsdk:"created_at"`
 	Members                 types.List                 `tfsdk:"members"`
+	ZoneStatuses            types.List                 `tfsdk:"zone_statuses"`
 	Timeouts                operationTimeouts          `tfsdk:"timeouts"`
 }
 
@@ -87,6 +88,14 @@ var nodePoolMemberAttributeTypes = map[string]attr.Type{
 	"vmm_id":    types.StringType,
 	"device_id": types.Int64Type,
 	"zone_id":   types.Int64Type,
+}
+
+var nodePoolZoneStatusAttributeTypes = map[string]attr.Type{
+	"zone_id": types.Int64Type,
+	"name":    types.StringType,
+	"ready":   types.Int64Type,
+	"wanted":  types.Int64Type,
+	"reason":  types.StringType,
 }
 
 const nodePoolDeleteTimeout = 30 * time.Minute
@@ -230,6 +239,16 @@ func (r *nodePoolResource) Schema(ctx context.Context, _ resource.SchemaRequest,
 					"vmm_id":    schema.StringAttribute{Computed: true},
 					"device_id": schema.Int64Attribute{Computed: true},
 					"zone_id":   schema.Int64Attribute{Computed: true},
+				}},
+			},
+			"zone_statuses": schema.ListNestedAttribute{
+				Computed: true, MarkdownDescription: "Per-zone member counts and, while short, the reason (for example a member still provisioning).",
+				NestedObject: schema.NestedAttributeObject{Attributes: map[string]schema.Attribute{
+					"zone_id": schema.Int64Attribute{Computed: true},
+					"name":    schema.StringAttribute{Computed: true},
+					"ready":   schema.Int64Attribute{Computed: true},
+					"wanted":  schema.Int64Attribute{Computed: true},
+					"reason":  schema.StringAttribute{Computed: true},
 				}},
 			},
 			"timeouts": timeoutAttributes(ctx, nodePoolDeleteTimeout),
@@ -606,6 +625,18 @@ func nodePoolToState(pool client.NodePool, state *nodePoolResourceModel, diagnos
 	list, diags := types.ListValue(types.ObjectType{AttrTypes: nodePoolMemberAttributeTypes}, members)
 	diagnostics.Append(diags...)
 	state.Members = list
+	statuses := make([]attr.Value, 0, len(pool.ZoneStatuses))
+	for _, zone := range pool.ZoneStatuses {
+		object, diags := types.ObjectValue(nodePoolZoneStatusAttributeTypes, map[string]attr.Value{
+			"zone_id": types.Int64Value(zone.ZoneID.Int64()), "name": types.StringValue(zone.Name),
+			"ready": types.Int64Value(zone.Ready), "wanted": types.Int64Value(zone.Wanted), "reason": types.StringValue(zone.Reason),
+		})
+		diagnostics.Append(diags...)
+		statuses = append(statuses, object)
+	}
+	zoneList, diags := types.ListValue(types.ObjectType{AttrTypes: nodePoolZoneStatusAttributeTypes}, statuses)
+	diagnostics.Append(diags...)
+	state.ZoneStatuses = zoneList
 }
 
 // int64PtrValue maps an omitted API default (always_print_primitive_fields does

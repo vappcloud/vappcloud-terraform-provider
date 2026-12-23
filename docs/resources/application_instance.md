@@ -68,6 +68,7 @@ resource "vappcloud_application_instance" "nginx" {
 - `created_at` (String) Creation timestamp in RFC3339 format.
 - `desired_replicas` (Number)
 - `id` (String) Opaque public resource identifier.
+- `numeric_id` (Number) Account-scoped numeric ID. Use it as `target_id` of a `vappcloud_security_group_attachment` with `target_type = "application_instance"`. Null when the API does not report it.
 - `operation_id` (String) Latest asynchronous operation ID.
 - `operation_status` (String) Latest asynchronous operation state.
 - `placements` (Attributes List) Where the platform placed replicas. (see [below for nested schema](#nestedatt--placements))

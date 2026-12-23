@@ -77,6 +77,7 @@ resource "vappcloud_node_pool" "rack_a" {
 - `limit_reason` (String) Why the pool cannot grow right now (for example while its machine template qualifies).
 - `members` (Attributes List) Current pool members. (see [below for nested schema](#nestedatt--members))
 - `resource_version` (String) Optimistic concurrency version. It also advances in the background while the pool qualifies.
+- `zone_statuses` (Attributes List) Per-zone member counts and, while short, the reason (for example a member still provisioning). (see [below for nested schema](#nestedatt--zone_statuses))
 
 <a id="nestedatt--template"></a>
 ### Nested Schema for `template`
@@ -143,6 +144,18 @@ Read-Only:
 - `device_id` (Number)
 - `id` (String)
 - `vmm_id` (String)
+- `zone_id` (Number)
+
+
+<a id="nestedatt--zone_statuses"></a>
+### Nested Schema for `zone_statuses`
+
+Read-Only:
+
+- `name` (String)
+- `ready` (Number)
+- `reason` (String)
+- `wanted` (Number)
 - `zone_id` (Number)
 
 ## Import
