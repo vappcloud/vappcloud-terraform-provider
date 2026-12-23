@@ -56,11 +56,19 @@ func newIAMAcceptanceServer(t *testing.T) (*httptest.Server, *iamAcceptanceAPI) 
 			_ = json.NewEncoder(w).Encode(client.Page[client.IAMPolicy]{Items: items})
 		case r.URL.Path == "/v1/iam/policies" && r.Method == http.MethodPost:
 			var in struct {
+				AccountID    string `json:"account_id"`
 				Name         string `json:"name"`
 				Description  string `json:"description"`
 				DocumentJSON string `json:"document_json"`
 			}
 			_ = json.NewDecoder(r.Body).Decode(&in)
+			// Customer policies are account-owned: the API resolves account_id
+			// and answers NOT_FOUND without it.
+			if in.AccountID != "acc_net" {
+				w.WriteHeader(http.StatusNotFound)
+				_ = json.NewEncoder(w).Encode(map[string]string{"code": "NOT_FOUND", "message": "account not found"})
+				return
+			}
 			now := api.now()
 			policy := client.IAMPolicy{
 				ID: "pol-test", OrganizationID: 42, Name: in.Name, Description: in.Description,
@@ -282,6 +290,7 @@ func TestAccIAMResources(t *testing.T) {
 %s
 
 resource "vappcloud_iam_policy" "operator" {
+  account_id  = "acc_net"
   name        = "TerraformOperator"
   description = "Managed by Terraform"
 
@@ -350,7 +359,10 @@ resource "vappcloud_iam_policy_attachment" "operators" {
 					resource.TestCheckResourceAttr("vappcloud_iam_group.operators", "member_ids.#", "2"),
 				),
 			},
-			{ResourceName: "vappcloud_iam_policy.operator", ImportState: true, ImportStateVerify: true},
+			{
+				ResourceName: "vappcloud_iam_policy.operator", ImportState: true, ImportStateVerify: true,
+				ImportStateIdFunc: accountScopedImportID("vappcloud_iam_policy.operator"),
+			},
 			{
 				ResourceName: "vappcloud_iam_policy_version.audit", ImportState: true, ImportStateVerify: true,
 				ImportStateVerifyIgnore: []string{"set_as_default"},

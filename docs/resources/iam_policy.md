@@ -14,6 +14,7 @@ A customer-managed VAppCloud IAM policy. Changing a `statement` creates and acti
 
 ```terraform
 resource "vappcloud_iam_policy" "readonly_vmm" {
+  account_id  = "acc_example"
   name        = "readonly-vmm"
   description = "Allow operators to inspect VMM state"
 
@@ -36,6 +37,7 @@ resource "vappcloud_iam_policy" "readonly_vmm" {
 
 ### Required
 
+- `account_id` (String) Owning account ID (for example `acc_...`). Customer policies belong to one account; changing it replaces the policy.
 - `name` (String) Policy name, unique within the organization.
 
 ### Optional
@@ -82,5 +84,5 @@ Import is supported using the following syntax:
 The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/commands/import) can be used, for example:
 
 ```shell
-terraform import vappcloud_iam_policy.readonly_vmm policy-id
+terraform import vappcloud_iam_policy.readonly_vmm acc_example/policy-id
 ```

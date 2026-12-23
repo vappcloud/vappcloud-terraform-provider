@@ -1,1 +1,1 @@
-terraform import vappcloud_iam_policy.readonly_vmm policy-id
+terraform import vappcloud_iam_policy.readonly_vmm acc_example/policy-id

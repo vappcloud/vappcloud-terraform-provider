@@ -20,6 +20,7 @@ type iamPolicyResource struct{ resourceBase }
 
 type iamPolicyResourceModel struct {
 	ID             types.String              `tfsdk:"id"`
+	AccountID      types.String              `tfsdk:"account_id"`
 	Name           types.String              `tfsdk:"name"`
 	Description    types.String              `tfsdk:"description"`
 	Statements     []iamPolicyStatementModel `tfsdk:"statement"`
@@ -42,7 +43,8 @@ func (r *iamPolicyResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 		Version:             0,
 		MarkdownDescription: "A customer-managed VAppCloud IAM policy. Changing a `statement` creates and activates an immutable policy version.",
 		Attributes: map[string]schema.Attribute{
-			"id": computedID(),
+			"id":         computedID(),
+			"account_id": immutableString("Owning account ID (for example `acc_...`). Customer policies belong to one account; changing it replaces the policy."),
 			"name": schema.StringAttribute{
 				Required: true, PlanModifiers: replace, MarkdownDescription: "Policy name, unique within the organization.",
 			},
@@ -72,7 +74,7 @@ func (r *iamPolicyResource) ValidateConfig(ctx context.Context, req resource.Val
 }
 
 func (r *iamPolicyResource) IdentitySchema(_ context.Context, _ resource.IdentitySchemaRequest, resp *resource.IdentitySchemaResponse) {
-	resp.IdentitySchema = identitySchema(false)
+	resp.IdentitySchema = identitySchema(true)
 }
 
 func (r *iamPolicyResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -87,6 +89,7 @@ func (r *iamPolicyResource) Create(ctx context.Context, req resource.CreateReque
 		return
 	}
 	payload := map[string]any{
+		"account_id":    plan.AccountID.ValueString(),
 		"name":          plan.Name.ValueString(),
 		"description":   plan.Description.ValueString(),
 		"document_json": document,
@@ -106,7 +109,7 @@ func (r *iamPolicyResource) Create(ctx context.Context, req resource.CreateReque
 	}
 	iamPolicyToState(ctx, policy, &plan, &resp.Diagnostics)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
-	setResourceIdentity(ctx, resp.Identity, policy.ID, "", &resp.Diagnostics)
+	setResourceIdentity(ctx, resp.Identity, policy.ID, plan.AccountID.ValueString(), &resp.Diagnostics)
 }
 
 func (r *iamPolicyResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
@@ -125,7 +128,7 @@ func (r *iamPolicyResource) Read(ctx context.Context, req resource.ReadRequest, 
 	}
 	iamPolicyToState(ctx, policy, &state, &resp.Diagnostics)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
-	setResourceIdentity(ctx, resp.Identity, policy.ID, "", &resp.Diagnostics)
+	setResourceIdentity(ctx, resp.Identity, policy.ID, state.AccountID.ValueString(), &resp.Diagnostics)
 }
 
 func (r *iamPolicyResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
@@ -162,7 +165,7 @@ func (r *iamPolicyResource) Update(ctx context.Context, req resource.UpdateReque
 	}
 	iamPolicyToState(ctx, policy, &plan, &resp.Diagnostics)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
-	setResourceIdentity(ctx, resp.Identity, policy.ID, "", &resp.Diagnostics)
+	setResourceIdentity(ctx, resp.Identity, policy.ID, plan.AccountID.ValueString(), &resp.Diagnostics)
 }
 
 func (r *iamPolicyResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
@@ -186,7 +189,17 @@ func (r *iamPolicyResource) Delete(ctx context.Context, req resource.DeleteReque
 }
 
 func (r *iamPolicyResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	resource.ImportStatePassthroughWithIdentity(ctx, path.Root("id"), path.Root("id"), req, resp)
+	if req.ID == "" {
+		importCompositeIdentity(ctx, req, resp)
+		return
+	}
+	accountID, policyID, ok := compositeImportID(req.ID, "IAM policy", &resp.Diagnostics)
+	if !ok {
+		return
+	}
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), policyID)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("account_id"), accountID)...)
+	setResourceIdentity(ctx, resp.Identity, policyID, accountID, &resp.Diagnostics)
 }
 
 func iamPolicyToState(ctx context.Context, policy client.IAMPolicy, state *iamPolicyResourceModel, diagnostics *diag.Diagnostics) {
