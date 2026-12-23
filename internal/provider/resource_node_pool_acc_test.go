@@ -27,6 +27,9 @@ type nodePoolAPI struct {
 	deleting  map[string]int
 	keys      map[string]bool
 	qualified map[string]bool
+	// blockedDeletes refuses that many deletes, as the API does while an app's
+	// install intent still references the pool.
+	blockedDeletes int
 }
 
 func newNodePoolServer(t *testing.T) (*httptest.Server, *nodePoolAPI) {
@@ -158,6 +161,10 @@ func newNodePoolServer(t *testing.T) (*httptest.Server, *nodePoolAPI) {
 			case r.Method == http.MethodPost && (action == "cordon" || action == "uncordon"):
 				pool.Cordoned = action == "cordon"
 				pool.ResourceVersion++
+			case r.Method == http.MethodDelete && api.blockedDeletes > 0:
+				api.blockedDeletes--
+				fail(w, http.StatusBadRequest, "FAILED_PRECONDITION", "node pool still has committed application intents")
+				return
 			case r.Method == http.MethodDelete:
 				pool.Deleting = true
 				api.deleting[id] = 1 // one GET still shows the retiring member
@@ -177,6 +184,7 @@ func newNodePoolServer(t *testing.T) (*httptest.Server, *nodePoolAPI) {
 func TestAccNodePool(t *testing.T) {
 	server, api := newNodePoolServer(t)
 	defer server.Close()
+	api.blockedDeletes = 4
 	config := func(maxMembers int, cordoned bool) string {
 		return fmt.Sprintf(`
 %s

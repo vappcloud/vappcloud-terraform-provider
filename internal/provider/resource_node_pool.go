@@ -422,7 +422,7 @@ func (r *nodePoolResource) withFreshVersion(ctx context.Context, accountID, id s
 			return err
 		}
 		err := mutate(current.ResourceVersion)
-		if !client.IsVersionConflict(err) || attempt == 2 {
+		if !client.IsVersionConflict(err) || client.IsFailedPrecondition(err) || attempt == 2 {
 			return err
 		}
 	}
@@ -492,21 +492,44 @@ func (r *nodePoolResource) Delete(ctx context.Context, req resource.DeleteReques
 		return
 	}
 	accountID, id := state.AccountID.ValueString(), state.ID.ValueString()
-	err := r.withFreshVersion(ctx, accountID, id, func(version client.Version) error {
-		key := createMutationKey(&resp.Diagnostics, "vappcloud_node_pool.delete")
-		query := url.Values{"account_id": {accountID}, "resource_version": {strconv.FormatInt(version.Int64(), 10)}, "idempotency_key": {key}}
-		return r.client.Do(ctx, http.MethodDelete, "/v2/node-pools/"+client.Escape(id)+"?"+query.Encode(), nil, nil, key)
-	})
-	if client.IsNotFound(err) {
-		return
-	}
-	if err != nil {
-		addMutationDiagnostic(&resp.Diagnostics, "delete node pool", err)
-		return
-	}
-	// Members retire asynchronously; the pool reads NOT_FOUND once they are gone.
 	deadline := time.Now().Add(timeout)
 	delay := time.Second
+	wait := func() bool {
+		select {
+		case <-ctx.Done():
+			resp.Diagnostics.AddError("Node pool deletion interrupted", ctx.Err().Error())
+			return false
+		case <-time.After(delay):
+		}
+		delay = min(delay*2, 15*time.Second)
+		return true
+	}
+	for {
+		err := r.withFreshVersion(ctx, accountID, id, func(version client.Version) error {
+			key := createMutationKey(&resp.Diagnostics, "vappcloud_node_pool.delete")
+			query := url.Values{"account_id": {accountID}, "resource_version": {strconv.FormatInt(version.Int64(), 10)}, "idempotency_key": {key}}
+			return r.client.Do(ctx, http.MethodDelete, "/v2/node-pools/"+client.Escape(id)+"?"+query.Encode(), nil, nil, key)
+		})
+		if client.IsNotFound(err) {
+			return
+		}
+		// Refused while an application's install intent, reservation or
+		// operation still references the pool. Deleting the app in the same
+		// apply releases them shortly after, so keep trying until the timeout.
+		if client.IsFailedPrecondition(err) && time.Now().Before(deadline) {
+			if !wait() {
+				return
+			}
+			continue
+		}
+		if err != nil {
+			addMutationDiagnostic(&resp.Diagnostics, "delete node pool", err)
+			return
+		}
+		break
+	}
+	// Members retire asynchronously; the pool reads NOT_FOUND once they are gone.
+	delay = time.Second
 	for {
 		var pool client.NodePool
 		err := r.get(ctx, accountID, id, &pool)
@@ -522,13 +545,9 @@ func (r *nodePoolResource) Delete(ctx context.Context, req resource.DeleteReques
 				fmt.Sprintf("Node pool %s still has %d member(s) retiring.", id, len(pool.Members)))
 			return
 		}
-		select {
-		case <-ctx.Done():
-			resp.Diagnostics.AddError("Node pool deletion interrupted", ctx.Err().Error())
+		if !wait() {
 			return
-		case <-time.After(delay):
 		}
-		delay = min(delay*2, 15*time.Second)
 	}
 }
 

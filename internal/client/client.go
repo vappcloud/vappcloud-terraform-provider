@@ -536,6 +536,13 @@ func IsNotFound(err error) bool {
 	return errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound
 }
 
+// IsFailedPrecondition reports a refusal that may clear on its own, such as a
+// node pool delete while an application's install intent is still released.
+func IsFailedPrecondition(err error) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && apiErr.Code == "FAILED_PRECONDITION"
+}
+
 func IsVersionConflict(err error) bool {
 	var apiErr *APIError
 	return errors.As(err, &apiErr) &&
