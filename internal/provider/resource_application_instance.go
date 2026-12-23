@@ -199,6 +199,7 @@ func (r *applicationInstanceResource) Schema(ctx context.Context, _ resource.Sch
 			},
 			"placements": schema.ListNestedAttribute{
 				Computed:            true,
+				PlanModifiers:       []planmodifier.List{keepPlacementsUnlessMoved{}},
 				MarkdownDescription: "Where the platform placed replicas.",
 				NestedObject: schema.NestedAttributeObject{Attributes: map[string]schema.Attribute{
 					"vmm_id":        schema.StringAttribute{Computed: true},
@@ -607,3 +608,37 @@ var (
 	_ resource.ResourceWithImportState    = &applicationInstanceResource{}
 	_ resource.ResourceWithValidateConfig = &applicationInstanceResource{}
 )
+
+// keepPlacementsUnlessMoved keeps the known placements from state when nothing
+// that decides replica placement changes (replicas, pool, pool_selector,
+// topology_spread). Otherwise a metadata-only update (description, secrets)
+// made placements unknown, and anything referencing them, such as a security
+// group attachment's vmm_id, was needlessly replaced.
+type keepPlacementsUnlessMoved struct{}
+
+func (keepPlacementsUnlessMoved) Description(context.Context) string {
+	return "Keeps placements from state unless replicas, pool, pool_selector or topology_spread change."
+}
+
+func (m keepPlacementsUnlessMoved) MarkdownDescription(ctx context.Context) string {
+	return m.Description(ctx)
+}
+
+func (keepPlacementsUnlessMoved) PlanModifyList(ctx context.Context, req planmodifier.ListRequest, resp *planmodifier.ListResponse) {
+	if req.StateValue.IsNull() || !req.PlanValue.IsUnknown() || req.Plan.Raw.IsNull() {
+		return
+	}
+	for _, name := range []string{"replicas", "pool", "pool_selector", "topology_spread"} {
+		var planned, current attr.Value
+		if diags := req.Plan.GetAttribute(ctx, path.Root(name), &planned); diags.HasError() {
+			return
+		}
+		if diags := req.State.GetAttribute(ctx, path.Root(name), &current); diags.HasError() {
+			return
+		}
+		if planned == nil || current == nil || planned.IsUnknown() || !planned.Equal(current) {
+			return
+		}
+	}
+	resp.PlanValue = req.StateValue
+}

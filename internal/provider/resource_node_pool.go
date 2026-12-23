@@ -574,7 +574,10 @@ func nodePoolToState(pool client.NodePool, state *nodePoolResourceModel, diagnos
 		Capacity: types.StringValue(t.Capacity), Size: types.StringValue(t.Size), Arch: stringOrNull(t.Arch),
 		Image: &nodePoolImageModel{Name: types.StringValue(t.Image.Name), Revision: types.Int64Null()},
 	}
-	if t.Image.Revision != nil && state.Template != nil && state.Template.Image != nil && !state.Template.Image.Revision.IsNull() {
+	// Keep a configured follow-latest pool unpinned; after import (no prior
+	// template) take the API's pinned revision.
+	imported := state.Template == nil || state.Template.Image == nil
+	if t.Image.Revision != nil && (imported || !state.Template.Image.Revision.IsNull()) {
 		template.Image.Revision = types.Int64Value(*t.Image.Revision)
 	}
 	if t.CustomShape != nil {
