@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"strings"
 	"time"
@@ -31,6 +32,7 @@ type providerModel struct {
 	SecretAccessKey      types.String  `tfsdk:"secret_access_key"`
 	SessionToken         types.String  `tfsdk:"session_token"`
 	CredentialProcess    types.String  `tfsdk:"credential_process"`
+	Profile              types.String  `tfsdk:"profile"`
 	WebIdentityTokenFile types.String  `tfsdk:"web_identity_token_file"`
 	RoleARN              types.String  `tfsdk:"role_arn"`
 	SessionName          types.String  `tfsdk:"session_name"`
@@ -131,6 +133,12 @@ func (p *vappcloudProvider) Schema(_ context.Context, _ provider.SchemaRequest, 
 				Sensitive:           true,
 				MarkdownDescription: "Command that returns AWS credential_process version 1 JSON. Defaults to `VAPPCLOUD_CREDENTIAL_PROCESS`.",
 			},
+			"profile": providerschema.StringAttribute{
+				Optional: true,
+				MarkdownDescription: "vappctl profile to sign with when no other credentials are configured. Defaults to " +
+					"`VAPPCLOUD_PROFILE`, then `default`. Run `vappctl login` once; the provider then calls " +
+					"`vappctl sso credential-process --profile <profile>` itself and takes `api_url` from the profile.",
+			},
 			"web_identity_token_file": providerschema.StringAttribute{
 				Optional:            true,
 				MarkdownDescription: "Path to an OIDC token file used with role_arn. The file is re-read before each refresh. Defaults to `VAPPCLOUD_WEB_IDENTITY_TOKEN_FILE`.",
@@ -197,8 +205,12 @@ func (p *vappcloudProvider) Configure(ctx context.Context, req provider.Configur
 	}
 	if config.AccessKeyID.IsUnknown() || config.SecretAccessKey.IsUnknown() || config.SessionToken.IsUnknown() ||
 		config.CredentialProcess.IsUnknown() || config.WebIdentityTokenFile.IsUnknown() ||
-		config.RoleARN.IsUnknown() || config.SessionName.IsUnknown() || config.APIURL.IsUnknown() {
+		config.RoleARN.IsUnknown() || config.SessionName.IsUnknown() || config.APIURL.IsUnknown() || config.Profile.IsUnknown() {
 		resp.Diagnostics.AddError("Unknown provider configuration", "Provider credentials, role/session settings, and api_url must be known during configuration.")
+		return
+	}
+	profileAPIURL := resolveProfileCredentials(&config, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
 		return
 	}
 	credentialSourceDiagnostics(config, true, &resp.Diagnostics)
@@ -211,6 +223,9 @@ func (p *vappcloudProvider) Configure(ctx context.Context, req provider.Configur
 	apiURL := config.APIURL.ValueString()
 	if apiURL == "" {
 		apiURL = os.Getenv("VAPPCLOUD_API_URL")
+	}
+	if apiURL == "" {
+		apiURL = profileAPIURL
 	}
 	if apiURL == "" {
 		apiURL = defaultAPIURL
@@ -374,7 +389,8 @@ func credentialSourceDiagnostics(config providerModel, withEnvironment bool, dia
 		diagnostics.AddAttributeError(
 			path.Root("access_key_id"),
 			"Missing VAppCloud credentials",
-			"Configure temporary access_key_id, secret_access_key, and session_token; credential_process; or web_identity_token_file with role_arn.",
+			"Run `vappctl login` (the provider then uses the vappctl `default` profile), or configure temporary "+
+				"access_key_id, secret_access_key, and session_token; credential_process; or web_identity_token_file with role_arn.",
 		)
 	}
 	if staticConfigured && (accessKeyID == "" || secretAccessKey == "" || sessionToken == "") {
@@ -392,4 +408,52 @@ func credentialSourceDiagnostics(config providerModel, withEnvironment bool, dia
 	if sources > 1 {
 		diagnostics.AddError("Ambiguous VAppCloud credentials", "Configure exactly one credential source: temporary credentials, credential_process, or web identity.")
 	}
+}
+
+// resolveProfileCredentials is the default credential chain's last link: when
+// no temporary credentials, credential_process or web identity are configured
+// (in the provider block or VAPPCLOUD_* variables), it signs with the vappctl
+// profile (`profile`, VAPPCLOUD_PROFILE, then `default`) by setting
+// credential_process to vappctl, and returns the profile's api_url. An explicit
+// profile next to another credential source is ambiguous.
+func resolveProfileCredentials(config *providerModel, diagnostics *diag.Diagnostics) string {
+	name := firstNonEmpty(config.Profile.ValueString(), os.Getenv("VAPPCLOUD_PROFILE"))
+	explicit := name != ""
+	other := firstNonEmpty(
+		config.AccessKeyID.ValueString(), os.Getenv("VAPPCLOUD_ACCESS_KEY_ID"),
+		config.SecretAccessKey.ValueString(), os.Getenv("VAPPCLOUD_SECRET_ACCESS_KEY"),
+		config.SessionToken.ValueString(), os.Getenv("VAPPCLOUD_SESSION_TOKEN"),
+		config.CredentialProcess.ValueString(), os.Getenv("VAPPCLOUD_CREDENTIAL_PROCESS"),
+		config.WebIdentityTokenFile.ValueString(), os.Getenv("VAPPCLOUD_WEB_IDENTITY_TOKEN_FILE"),
+		config.RoleARN.ValueString(), os.Getenv("VAPPCLOUD_ROLE_ARN"),
+	) != ""
+	if other {
+		if explicit && !config.Profile.IsNull() {
+			diagnostics.AddAttributeError(path.Root("profile"), "Ambiguous VAppCloud credentials",
+				"Set profile, or another credential source, not both.")
+		}
+		return ""
+	}
+	if name == "" {
+		name = "default"
+	}
+	profile, found, err := loadVappctlProfile(name)
+	if err != nil {
+		diagnostics.AddAttributeError(path.Root("profile"), "Unable to read the vappctl profile", err.Error())
+		return ""
+	}
+	if !found {
+		if explicit {
+			diagnostics.AddAttributeError(path.Root("profile"), "vappctl profile not found",
+				fmt.Sprintf("Profile %q is not in the vappctl configuration. Run `vappctl login --profile %s`.", name, name))
+		}
+		return "" // nothing configured: the missing-credentials error explains the options
+	}
+	command, err := vappctlCredentialProcess(name)
+	if err != nil {
+		diagnostics.AddAttributeError(path.Root("profile"), "Unable to use the vappctl profile", err.Error())
+		return ""
+	}
+	config.CredentialProcess = types.StringValue(command)
+	return profile.APIURL
 }

@@ -22,6 +22,12 @@ terraform {
   }
 }
 
+# Sign in once (opens the browser, like `aws sso login`):
+#
+#   vappctl login
+#
+# With no other credentials configured, the provider signs with the vappctl
+# `default` profile (or `profile` / VAPPCLOUD_PROFILE) and its api_url.
 provider "vappcloud" {}
 ```
 
@@ -37,6 +43,7 @@ provider "vappcloud" {}
 - `endpoint_overrides` (Map of String) Optional service-specific base URLs keyed by the first API path segment (for example `accounts` or `vmms`). Intended for testing and staged rollouts.
 - `insecure_skip_verify` (Boolean) Disable TLS certificate verification. Use only with controlled development endpoints.
 - `max_retries` (Number) Maximum retry count for retryable API failures. Defaults to 5.
+- `profile` (String) vappctl profile to sign with when no other credentials are configured. Defaults to `VAPPCLOUD_PROFILE`, then `default`. Run `vappctl login` once; the provider then calls `vappctl sso credential-process --profile <profile>` itself and takes `api_url` from the profile.
 - `proxy_url` (String) Optional HTTP(S) proxy URL. The standard proxy environment variables remain supported when this is unset.
 - `rate_limit_per_second` (Number) Optional client-side request rate limit. Zero disables limiting.
 - `request_timeout` (String) Timeout for each HTTP request in Go duration syntax. Defaults to `30s`.
