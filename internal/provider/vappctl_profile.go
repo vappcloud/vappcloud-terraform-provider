@@ -57,7 +57,7 @@ func loadVappctlProfile(name string) (profile vappctlProfile, found bool, err er
 	if err != nil {
 		return profile, false, fmt.Errorf("read %s: %w", path, err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }() // read-only: a close error cannot lose data
 	current := ""
 	scanner := bufio.NewScanner(file)
 	for line := 1; scanner.Scan(); line++ {
