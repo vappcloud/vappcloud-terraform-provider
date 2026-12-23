@@ -176,15 +176,14 @@ func (r *applicationInstanceResource) ValidateConfig(ctx context.Context, req re
 	}
 	switch source.Kind.ValueString() {
 	case "marketplace":
-		if source.MarketplaceApplicationID.IsNull() || source.MarketplaceApplicationID.ValueString() == "" ||
-			source.MarketplaceVersionID.IsNull() || source.MarketplaceVersionID.ValueString() == "" {
+		if missing(source.MarketplaceApplicationID) || missing(source.MarketplaceVersionID) {
 			resp.Diagnostics.AddAttributeError(path.Root("source"), "Incomplete marketplace source", "marketplace_application_id and marketplace_version_id are required when kind is marketplace.")
 		}
 		if nonempty(source.GitHubConnectionID) || nonempty(source.Repository) || nonempty(source.Ref) {
 			resp.Diagnostics.AddAttributeError(path.Root("source"), "Mixed source configuration", "GitHub fields cannot be set for a marketplace source.")
 		}
 	case "github":
-		if !nonempty(source.GitHubConnectionID) || !nonempty(source.Repository) || !nonempty(source.Ref) {
+		if missing(source.GitHubConnectionID) || missing(source.Repository) || missing(source.Ref) {
 			resp.Diagnostics.AddAttributeError(path.Root("source"), "Incomplete GitHub source", "github_connection_id, repository, and ref are required when kind is github.")
 		}
 		if nonempty(source.MarketplaceApplicationID) || nonempty(source.MarketplaceVersionID) {
@@ -243,6 +242,12 @@ func validateApplicationPlacementConfig(placements types.List, diagnostics *diag
 			"At least one selected VMM must have a positive replica_count. Zero-count VMMs are service ingress members and cannot form an application by themselves.",
 		)
 	}
+}
+
+// missing reports a value that is null or known-empty. Unknown values (from
+// variables or other resources at validate time) are not missing yet.
+func missing(v types.String) bool {
+	return v.IsNull() || (!v.IsUnknown() && v.ValueString() == "")
 }
 
 func nonempty(v types.String) bool {
