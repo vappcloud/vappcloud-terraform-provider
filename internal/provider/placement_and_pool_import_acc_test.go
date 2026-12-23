@@ -81,3 +81,50 @@ resource "vappcloud_node_pool" "pinned" {
 		},
 	})
 }
+
+// After import the install intent is null in state; the first plan adopts it
+// from configuration and must keep placements known.
+func TestAccApplicationImportKeepsPlacements(t *testing.T) {
+	server, api := newAcceptanceServer(t)
+	defer server.Close()
+	config := acceptanceProviderBlock(server.URL) + `
+resource "vappcloud_application_instance" "app" {
+  account_id = "prj-test"
+  name       = "app"
+  source = {
+    kind                       = "marketplace"
+    marketplace_application_id = "catalog-test"
+    marketplace_version_id     = "version-test"
+  }
+  pool      = "general"
+  replicas  = 1
+  cpu_cores = 0.5
+  memory_mb = 512
+}
+`
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: providerFactories(),
+		CheckDestroy:             checkAcceptanceDestroy(api),
+		Steps: []resource.TestStep{
+			{Config: config},
+			// Forget it without destroying, then adopt it with an import block.
+			{Config: acceptanceProviderBlock(server.URL) + `
+removed {
+  from = vappcloud_application_instance.app
+  lifecycle { destroy = false }
+}
+`},
+			{
+				Config: config + `
+import {
+  to = vappcloud_application_instance.app
+  id = "prj-test/app-test"
+}
+`,
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+					plancheck.ExpectKnownValue("vappcloud_application_instance.app", tfjsonpath.New("placements"), knownvalue.ListSizeExact(1)),
+				}},
+			},
+		},
+	})
+}

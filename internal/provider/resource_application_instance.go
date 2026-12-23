@@ -611,7 +611,7 @@ var (
 
 // keepPlacementsUnlessMoved keeps the known placements from state when nothing
 // that decides replica placement changes (replicas, pool, pool_selector,
-// topology_spread). Otherwise a metadata-only update (description, secrets)
+// topology_spread; a value still null in state, as after import, is not a change). Otherwise a metadata-only update (description, secrets)
 // made placements unknown, and anything referencing them, such as a security
 // group attachment's vmm_id, was needlessly replaced.
 type keepPlacementsUnlessMoved struct{}
@@ -636,7 +636,15 @@ func (keepPlacementsUnlessMoved) PlanModifyList(ctx context.Context, req planmod
 		if diags := req.State.GetAttribute(ctx, path.Root(name), &current); diags.HasError() {
 			return
 		}
-		if planned == nil || current == nil || planned.IsUnknown() || !planned.Equal(current) {
+		if planned == nil || planned.IsUnknown() {
+			return
+		}
+		// Null in state means not yet known (after import the API does not echo
+		// the install intent), so adopting the configuration does not move replicas.
+		if current == nil || current.IsNull() {
+			continue
+		}
+		if !planned.Equal(current) {
 			return
 		}
 	}
