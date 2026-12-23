@@ -1,0 +1,1 @@
+`vappcloud_iam_policy` now takes the required `account_id` that owns the policy and sends it on create; the API refused every create without it (`NOT_FOUND: account not found`). Import IDs are now `acc_.../policy-id`.
