@@ -22,3 +22,35 @@ resource "vappcloud_application_instance" "nginx" {
     when_unsatisfiable = "DO_NOT_SCHEDULE" # one replica per member where possible
   }
 }
+
+# An application built from a public GitHub repository. Set
+# source.github_connection_id to build a private repository through a
+# GitHub connection.
+resource "vappcloud_application_instance" "hello" {
+  account_id            = vappcloud_account.example.id
+  name                  = "hello"
+  load_balancing_policy = "round_robin"
+
+  source = {
+    kind       = "github"
+    repository = "example-org/hello-node"
+    ref        = "main"
+  }
+
+  build = {
+    app_type      = "nodejs"
+    start_command = "node index.js"
+    interface = {
+      outputs = [{
+        key    = "URL"
+        type   = "url"
+        source = { kind = "service_endpoint", scheme = "http" }
+      }]
+    }
+  }
+
+  pool      = vappcloud_node_pool.general.name
+  replicas  = 1
+  cpu_cores = 0.25
+  memory_mb = 256
+}
