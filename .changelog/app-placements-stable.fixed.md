@@ -1,0 +1,1 @@
+`vappcloud_application_instance.placements` stays known across updates that do not move replicas (description, secrets), so resources referencing it, such as a security group attachment's `vmm_id`, are no longer replaced.
