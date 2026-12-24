@@ -255,6 +255,11 @@ func completeMutation[T any](
 		)
 		return false
 	}
+	// Remember the ID before the read: if the read fails, keepFailedCreate
+	// still saves the created resource (tainted) instead of forgetting it.
+	if result.Operation.ResourceID == "" {
+		result.Operation.ResourceID = id
+	}
 	if err := c.Do(ctx, http.MethodGet, readPath(id), nil, &result.Resource, ""); err != nil {
 		addMutationDiagnostic(diagnostics, "read mutated", err)
 		return false
