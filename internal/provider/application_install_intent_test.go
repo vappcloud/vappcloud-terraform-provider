@@ -88,3 +88,36 @@ func TestInstallIntentKeepsConfiguredValuesAndOldAPIs(t *testing.T) {
 		t.Fatalf("an old API must not fill anything: %+v", state)
 	}
 }
+
+func TestBuildFromAPIMatchesAConfigThatLeavesDefaultsOut(t *testing.T) {
+	instance := decodeInstance(t, `{"build":{"appType":"nodejs","version":"","port":3000,"installCommand":"","startCommand":"node index.js",
+		"interface":{"allowDynamicInputs":false,"inputs":[{"id":"greeting","key":"GREETING","type":"string","sensitive":false,"required":false,
+		"description":"","defaultValue":"hello"}],"outputs":[{"id":"custom-url","key":"URL","type":"url","source":{"kind":"service_endpoint","scheme":"http"}}]}}}`)
+	var diags diag.Diagnostics
+	build := buildFromAPI(instance.Build, &diags)
+	if diags.HasError() {
+		t.Fatal(diags)
+	}
+	var model buildModel
+	build.As(t.Context(), &model, basetypes.ObjectAsOptions{})
+	if model.AppType.ValueString() != "nodejs" || model.Port.ValueInt64() != 3000 || !model.Version.IsNull() || !model.InstallCommand.IsNull() ||
+		model.StartCommand.ValueString() != "node index.js" {
+		t.Fatalf("build: %+v", model)
+	}
+	var iface buildInterfaceModel
+	model.Interface.As(t.Context(), &iface, basetypes.ObjectAsOptions{})
+	var inputs []buildInputModel
+	var outputs []buildOutputModel
+	iface.Inputs.ElementsAs(t.Context(), &inputs, false)
+	iface.Outputs.ElementsAs(t.Context(), &outputs, false)
+	if !iface.AllowDynamicInputs.IsNull() || !inputs[0].ID.IsNull() || !inputs[0].Sensitive.IsNull() || inputs[0].DefaultValue.ValueString() != "hello" {
+		t.Fatalf("an id derived from the key and false/empty values read as null: %+v", inputs[0])
+	}
+	if outputs[0].ID.ValueString() != "custom-url" {
+		t.Fatalf("a chosen id is kept: %+v", outputs[0])
+	}
+	// No build (a marketplace app, or an API without it) is null.
+	if !buildFromAPI(nil, &diags).IsNull() {
+		t.Fatal("no build must be null")
+	}
+}

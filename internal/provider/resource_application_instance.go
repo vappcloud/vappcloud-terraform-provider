@@ -44,6 +44,7 @@ type applicationInstanceResourceModel struct {
 	Pool                types.String      `tfsdk:"pool"`
 	PoolSelector        types.Map         `tfsdk:"pool_selector"`
 	TopologySpread      types.Object      `tfsdk:"topology_spread"`
+	Build               types.Object      `tfsdk:"build"`
 	Replicas            types.Int64       `tfsdk:"replicas"`
 	CPUCores            types.Float64     `tfsdk:"cpu_cores"`
 	MemoryMB            types.Int64       `tfsdk:"memory_mb"`
@@ -133,8 +134,9 @@ func (r *applicationInstanceResource) Schema(ctx context.Context, _ resource.Sch
 			"name":        schema.StringAttribute{Required: true, MarkdownDescription: "Application instance name."},
 			"description": schema.StringAttribute{Optional: true, MarkdownDescription: "Mutable description."},
 			"source": schema.SingleNestedAttribute{
-				Required:            true,
-				MarkdownDescription: "Exactly one marketplace or GitHub source. Source changes replace the deployment.",
+				Required: true,
+				MarkdownDescription: "Exactly one marketplace or GitHub source. Source changes replace the deployment. " +
+					"A GitHub source without `github_connection_id` must be a public github.com repository.",
 				Attributes: map[string]schema.Attribute{
 					"kind": schema.StringAttribute{
 						Required:   true,
@@ -148,6 +150,7 @@ func (r *applicationInstanceResource) Schema(ctx context.Context, _ resource.Sch
 				},
 				PlanModifiers: []planmodifier.Object{objectplanmodifier.RequiresReplace()},
 			},
+			"build": buildSchema(),
 			"type": schema.StringAttribute{
 				Optional: true, Computed: true, Default: stringdefault.StaticString("service"), PlanModifiers: replace,
 				MarkdownDescription: "Application type. Only `service` is supported by this provider version.",
@@ -250,6 +253,9 @@ func (r *applicationInstanceResource) ValidateConfig(ctx context.Context, req re
 	}
 	switch source.Kind.ValueString() {
 	case "marketplace":
+		if !config.Build.IsNull() {
+			resp.Diagnostics.AddAttributeError(path.Root("build"), "Build not allowed", "build is only for a GitHub source.")
+		}
 		if missing(source.MarketplaceApplicationID) || missing(source.MarketplaceVersionID) {
 			resp.Diagnostics.AddAttributeError(path.Root("source"), "Incomplete marketplace source", "marketplace_application_id and marketplace_version_id are required when kind is marketplace.")
 		}
@@ -257,8 +263,11 @@ func (r *applicationInstanceResource) ValidateConfig(ctx context.Context, req re
 			resp.Diagnostics.AddAttributeError(path.Root("source"), "Mixed source configuration", "GitHub fields cannot be set for a marketplace source.")
 		}
 	case "github":
-		if missing(source.GitHubConnectionID) || missing(source.Repository) || missing(source.Ref) {
-			resp.Diagnostics.AddAttributeError(path.Root("source"), "Incomplete GitHub source", "github_connection_id, repository, and ref are required when kind is github.")
+		if missing(source.Repository) || missing(source.Ref) {
+			resp.Diagnostics.AddAttributeError(path.Root("source"), "Incomplete GitHub source", "repository and ref are required when kind is github.")
+		}
+		if config.Build.IsNull() {
+			resp.Diagnostics.AddAttributeError(path.Root("build"), "Missing build", "build is required when source.kind is github.")
 		}
 		if nonempty(source.MarketplaceApplicationID) || nonempty(source.MarketplaceVersionID) {
 			resp.Diagnostics.AddAttributeError(path.Root("source"), "Mixed source configuration", "Marketplace fields cannot be set for a GitHub source.")
@@ -309,6 +318,9 @@ func (r *applicationInstanceResource) Create(ctx context.Context, req resource.C
 		labels := map[string]string{}
 		resp.Diagnostics.Append(plan.PoolSelector.ElementsAs(ctx, &labels, false)...)
 		payload["pool_selector"] = map[string]any{"match_labels": labels}
+	}
+	if !plan.Build.IsNull() {
+		payload["build"] = buildPayload(ctx, plan.Build, &resp.Diagnostics)
 	}
 	if !plan.TopologySpread.IsNull() {
 		var spread topologySpreadModel
@@ -619,6 +631,9 @@ func installIntentToState(instance client.ApplicationInstance, state *applicatio
 			diagnostics.Append(diags...)
 			state.PoolSelector = labels
 		}
+	}
+	if state.Build.IsNull() {
+		state.Build = buildFromAPI(instance.Build, diagnostics)
 	}
 	if spread := instance.TopologySpread; state.TopologySpread.IsNull() && spread != nil {
 		maxSkew, policy := spread.MaxSkew, spread.WhenUnsatisfiable

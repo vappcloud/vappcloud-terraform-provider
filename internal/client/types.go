@@ -164,6 +164,50 @@ type ApplicationInstance struct {
 	Pool           string                   `json:"pool,omitempty"`
 	PoolSelector   *ApplicationPoolSelector `json:"poolSelector,omitempty"`
 	TopologySpread *TopologySpread          `json:"topologySpread,omitempty"`
+	// GitHub applications only.
+	Build *RepositoryBuild `json:"build,omitempty"`
+}
+
+type RepositoryBuild struct {
+	AppType        string                `json:"appType,omitempty"`
+	Version        string                `json:"version,omitempty"`
+	Port           int64                 `json:"port,omitempty"`
+	InstallCommand string                `json:"installCommand,omitempty"`
+	BuildCommand   string                `json:"buildCommand,omitempty"`
+	StartCommand   string                `json:"startCommand,omitempty"`
+	Interface      *ApplicationInterface `json:"interface,omitempty"`
+}
+
+type ApplicationInterface struct {
+	AllowDynamicInputs bool              `json:"allowDynamicInputs,omitempty"`
+	Inputs             []InterfaceInput  `json:"inputs,omitempty"`
+	Outputs            []InterfaceOutput `json:"outputs,omitempty"`
+}
+
+type InterfaceInput struct {
+	ID           string `json:"id,omitempty"`
+	Key          string `json:"key"`
+	Type         string `json:"type,omitempty"`
+	Sensitive    bool   `json:"sensitive,omitempty"`
+	Required     bool   `json:"required,omitempty"`
+	Description  string `json:"description,omitempty"`
+	DefaultValue string `json:"defaultValue,omitempty"`
+}
+
+type InterfaceOutput struct {
+	ID          string                `json:"id,omitempty"`
+	Key         string                `json:"key"`
+	Type        string                `json:"type,omitempty"`
+	Sensitive   bool                  `json:"sensitive,omitempty"`
+	Description string                `json:"description,omitempty"`
+	Source      InterfaceOutputSource `json:"source"`
+}
+
+type InterfaceOutputSource struct {
+	Kind    string `json:"kind"`
+	Service string `json:"service,omitempty"`
+	Scheme  string `json:"scheme,omitempty"`
+	InputID string `json:"inputId,omitempty"`
 }
 
 type ApplicationPoolSelector struct {

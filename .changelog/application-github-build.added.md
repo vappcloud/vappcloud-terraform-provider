@@ -1,0 +1,1 @@
+`vappcloud_application_instance`: create applications built from a GitHub repository. `source.kind = "github"` takes a typed `build` block (app type, version, port, commands and the `interface` inputs and outputs). Without `source.github_connection_id` the repository must be a public github.com repository. Needs an API with GitHub support in the v1 application API.
