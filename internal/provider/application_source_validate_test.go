@@ -9,14 +9,9 @@ import (
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
 )
 
-// applicationConfig builds a resource config with every attribute null except
-// the given source fields (string values, or nil for unknown).
-func applicationConfig(t *testing.T, source map[string]any) tfsdk.Config {
-	t.Helper()
-	return applicationConfigWithBuild(t, source, false)
-}
-
-// applicationConfigWithBuild also sets build (unknown, as from a variable) when withBuild is true.
+// applicationConfigWithBuild builds a resource config with every attribute
+// null except the given source fields (string values, or nil for unknown) and,
+// when withBuild is true, an unknown build (as from a variable).
 func applicationConfigWithBuild(t *testing.T, source map[string]any, withBuild bool) tfsdk.Config {
 	t.Helper()
 	ctx := context.Background()
