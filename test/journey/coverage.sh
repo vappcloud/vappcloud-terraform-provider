@@ -33,7 +33,8 @@ resource_changes() { grep -E '^  # vappcloud_[a-z_]+\.[a-z_]+(\[[0-9]+\])? (will
 
 : "${PROVIDER_BIN_DIR:?set PROVIDER_BIN_DIR to a directory holding a provider built from this repo}"
 echo "== 1. base apply $(date -u +%T)"
-tf apply -auto-approve -var round=base | grep -E 'Apply complete|Error' -A3
+out=$(tf apply -auto-approve -var round=base); echo "$out" | grep -E 'Apply complete|Error' -A3
+echo "$out" | grep -q '^Error' && fail "base apply"
 
 echo "== 2. updated plan $(date -u +%T)"
 plan=$(tf plan -var round=updated)
@@ -46,12 +47,14 @@ replaced=$(echo "$plan" | grep -E '^  # .* must be replaced' | grep -v 'vappclou
 echo "$plan" | grep -E '^Plan:'
 
 echo "== 3. updated apply $(date -u +%T)"
-tf apply -auto-approve -var round=updated | grep -E 'Apply complete|Error' -A3
+out=$(tf apply -auto-approve -var round=updated); echo "$out" | grep -E 'Apply complete|Error' -A3
+echo "$out" | grep -q '^Error' && fail "updated apply"
 after=$(tf plan -var round=updated | resource_changes)
 [ -n "$after" ] && fail "drift after update: $after"
 [ -z "$after" ] && echo "no resource changes after update"
 
 echo "== 4. import round $(date -u +%T)"
+if [ $status != 0 ]; then echo "skipped: an earlier step failed"; else
 state=$(./run.sh tofu show -json 2>/dev/null)
 attr() { jq -r --arg a "$1" --arg k "$2" '.values.root_module.resources[] | select(.address==$a) | .values[$k]' <<<"$state"; }
 acc=$(attr vappcloud_named_cidr.office account_id)
@@ -71,6 +74,9 @@ declare -A ids=(
 )
 gh_app=$(attr 'vappcloud_application_instance.github[0]' id)
 [ -n "$gh_app" ] && [ "$gh_app" != null ] && ids['vappcloud_application_instance.github[0]']="$acc/$gh_app"
+# Keep the state as it was: if any import fails (e.g. the API is briefly
+# unavailable) it is restored, so the destroy below still sees everything.
+cp terraform.tfstate state.pre-import
 importlog=$(mktemp)
 for address in "${!ids[@]}"; do
   ./run.sh tofu state rm -no-color "$address" >/dev/null 2>&1 || fail "state rm $address"
@@ -81,6 +87,11 @@ for address in "${!ids[@]}"; do
   fi
 done
 rm -f "$importlog"
+if [ $status != 0 ]; then
+  echo "import round failed; restoring the state from before it so destroy sees every resource"
+  cp state.pre-import terraform.tfstate
+fi
+rm -f state.pre-import
 afterplan=$(tf plan -var round=updated -out=after-import.tfplan)
 # Terraform never imports `timeouts` (it lives only in config), so a resource
 # whose only change is its timeouts block is expected after import and is a
@@ -100,6 +111,7 @@ echo "$afterplan" | grep -q 'timeouts' && echo "note: timeouts-only diffs after 
 $after
 $(echo "$afterplan" | grep -E '^\s+[~+-] [a-z_]+ ' | grep -v 'known after apply' | head -30)"
 [ -z "$after" ] && echo "no resource changes after import"
+fi
 
 echo "== 5. destroy $(date -u +%T)"
 for attempt in 1 2 3; do
