@@ -576,9 +576,7 @@ func applicationToState(instance client.ApplicationInstance, state *applicationI
 		diagnostics.Append(secretDiags...)
 		state.SecretIDs = secrets
 	}
-	// The API does not return the install intent (pool, type, cpu_cores,
-	// memory_mb, topology_spread); those stay as configured. desired_replicas
-	// is the live count.
+	installIntentToState(instance, state, diagnostics)
 	state.State = types.StringValue(instance.State)
 	state.ReadyReplicas = types.Int64Value(instance.ReadyReplicas)
 	if state.Replicas.IsNull() {
@@ -592,6 +590,58 @@ func applicationToState(instance client.ApplicationInstance, state *applicationI
 	state.CorrelationID = types.StringValue(instance.Operation.CorrelationID)
 	state.CreatedAt = formatRFC3339(instance.CreatedAt)
 	state.UpdatedAt = formatRFC3339(instance.UpdatedAt)
+}
+
+// installIntentToState fills install attributes that are null in state (an
+// import) from the install intent the API returns. Configured values are
+// kept: they only change through replacement or their own update path, and
+// the API reports topology_spread with defaults applied, so a spread equal to
+// the default (max_skew 1, DO_NOT_SCHEDULE) stays null for a config without
+// one. APIs that predate the intent return none and leave state as it is.
+func installIntentToState(instance client.ApplicationInstance, state *applicationInstanceResourceModel, diagnostics interface {
+	Append(...diag.Diagnostic)
+}) {
+	if state.Type.IsNull() && instance.Type != "" {
+		state.Type = types.StringValue(instance.Type)
+	}
+	if state.CPUCores.IsNull() && instance.CPUCores > 0 {
+		state.CPUCores = types.Float64Value(instance.CPUCores)
+	}
+	if state.MemoryMB.IsNull() && instance.MemoryMB.Int64() > 0 {
+		state.MemoryMB = types.Int64Value(instance.MemoryMB.Int64())
+	}
+	if state.Pool.IsNull() && state.PoolSelector.IsNull() {
+		switch {
+		case instance.Pool != "":
+			state.Pool = types.StringValue(instance.Pool)
+		case instance.PoolSelector != nil && len(instance.PoolSelector.MatchLabels) > 0:
+			labels, diags := types.MapValueFrom(context.Background(), types.StringType, instance.PoolSelector.MatchLabels)
+			diagnostics.Append(diags...)
+			state.PoolSelector = labels
+		}
+	}
+	if spread := instance.TopologySpread; state.TopologySpread.IsNull() && spread != nil {
+		maxSkew, policy := spread.MaxSkew, spread.WhenUnsatisfiable
+		if maxSkew == 0 {
+			maxSkew = 1
+		}
+		if policy == "" || policy == "TOPOLOGY_SPREAD_POLICY_UNSPECIFIED" {
+			policy = "DO_NOT_SCHEDULE"
+		}
+		if maxSkew != 1 || policy != "DO_NOT_SCHEDULE" {
+			object, diags := types.ObjectValue(topologySpreadAttributeTypes, map[string]attr.Value{
+				"max_skew":           types.Int64Value(maxSkew),
+				"when_unsatisfiable": types.StringValue(policy),
+			})
+			diagnostics.Append(diags...)
+			state.TopologySpread = object
+		}
+	}
+}
+
+var topologySpreadAttributeTypes = map[string]attr.Type{
+	"max_skew":           types.Int64Type,
+	"when_unsatisfiable": types.StringType,
 }
 
 func stringOrNull(value string) types.String {

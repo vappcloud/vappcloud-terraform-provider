@@ -156,6 +156,23 @@ type ApplicationInstance struct {
 	Operation           Operation         `json:"operation"`
 	CreatedAt           time.Time         `json:"createdAt"`
 	UpdatedAt           time.Time         `json:"updatedAt"`
+	// Install intent, as created. Empty from APIs that predate it, and pool /
+	// pool selector are empty for installs made before the API stored them.
+	CPUCores       float64                  `json:"cpuCores,omitempty"`
+	MemoryMB       Version                  `json:"memoryMb,omitempty"`
+	Type           string                   `json:"type,omitempty"`
+	Pool           string                   `json:"pool,omitempty"`
+	PoolSelector   *ApplicationPoolSelector `json:"poolSelector,omitempty"`
+	TopologySpread *TopologySpread          `json:"topologySpread,omitempty"`
+}
+
+type ApplicationPoolSelector struct {
+	MatchLabels map[string]string `json:"matchLabels,omitempty"`
+}
+
+type TopologySpread struct {
+	MaxSkew           int64  `json:"maxSkew,omitempty"`
+	WhenUnsatisfiable string `json:"whenUnsatisfiable,omitempty"`
 }
 
 type NamedItem struct {
