@@ -36,11 +36,9 @@ jobs:
       VAPPCLOUD_API_URL: ${{ vars.VAPPCLOUD_API_URL }}
       VAPPCLOUD_ROLE_ARN: ${{ vars.VAPPCLOUD_ROLE_ARN }}
       VAPPCLOUD_SESSION_NAME: staging-journey-${{ github.run_id }}
-      VAPPCLOUD_WEB_IDENTITY_TOKEN_FILE: ${{ runner.temp }}/vappcloud-web-identity-token
       TF_VAR_account_id: ${{ vars.VAPPCLOUD_JOURNEY_ACCOUNT_ID }}
       TF_VAR_cloud_connection_id: ${{ vars.VAPPCLOUD_JOURNEY_CLOUD_CONNECTION_ID }}
       TF_VAR_name_prefix: tf-gh${{ github.run_number }}
-      PROVIDER_BIN_DIR: ${{ runner.temp }}/provider-bin
     steps:
       - name: Check the staging-journey environment
         run: |
@@ -49,6 +47,9 @@ jobs:
             [ -n "${!name}" ] || missing="$missing $name"
           done
           [ -z "$missing" ] || { echo "::error::GitHub Environment 'staging-journey' is missing:$missing (managed by the staging CI bootstrap stack)"; exit 1; }
+          # runner.temp is not available in job-level env.
+          echo "VAPPCLOUD_WEB_IDENTITY_TOKEN_FILE=$RUNNER_TEMP/vappcloud-web-identity-token" >>"$GITHUB_ENV"
+          echo "PROVIDER_BIN_DIR=$RUNNER_TEMP/provider-bin" >>"$GITHUB_ENV"
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
