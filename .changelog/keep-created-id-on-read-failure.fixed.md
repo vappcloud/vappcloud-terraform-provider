@@ -1,0 +1,1 @@
+A resource whose read failed right after it was created (for example an account a CI role just vended) is now kept as tainted, so the next apply replaces it and destroy deletes it; before, Terraform forgot it and it was left behind.

@@ -47,3 +47,35 @@ func TestCompleteMutationRereadsInlineSnapshot(t *testing.T) {
 		t.Fatalf("stored stale snapshot: state=%q default_vmm_id=%q", result.Resource.State, result.Resource.DefaultVMMID)
 	}
 }
+
+// An account vended by a CI role may be created but not yet readable by it.
+// The created ID must survive the failed read so the resource is kept
+// (tainted) and later destroyed, not forgotten. Found by the staging journey
+// on a GitHub-hosted runner, which leaked such an account.
+func TestCompleteMutationKeepsCreatedIDWhenReadFails(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/operations/op-acc-1":
+			_ = json.NewEncoder(w).Encode(client.Operation{ID: "op-acc-1", State: "succeeded", ResourceID: "acc_new"})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"code":5,"message":"account not found"}`))
+		}
+	}))
+	defer server.Close()
+
+	result := client.Mutation[client.Account]{Operation: client.Operation{ID: "op-acc-1", State: "running"}}
+	var diagnostics diag.Diagnostics
+	ok := completeMutation(context.Background(), providerTestClient(t, server.URL), &result, time.Minute,
+		func(a client.Account) string { return a.ID },
+		func(id string) string { return "/v1/accounts/" + client.Escape(id) },
+		&diagnostics,
+	)
+	if ok || !diagnostics.HasError() {
+		t.Fatalf("a failed read must fail the create: ok=%v diagnostics=%v", ok, diagnostics)
+	}
+	if result.Operation.ResourceID != "acc_new" {
+		t.Fatalf("created ID lost after the failed read: %q", result.Operation.ResourceID)
+	}
+}
