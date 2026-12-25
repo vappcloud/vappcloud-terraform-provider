@@ -1,0 +1,79 @@
+name: Staging customer journey
+
+# The whole staging journey (test/journey) as a customer runs it: from a
+# GitHub-hosted runner on the public internet, against the public staging
+# edge, signed in with this workflow's own GitHub OIDC token (no VPN, no
+# stored keys). Creates real resources (a DigitalOcean droplet among them)
+# and always destroys them.
+
+on:
+  pull_request:
+    paths:
+      - "test/journey/**"
+      - ".github/workflows/staging-journey.yml"
+  schedule:
+    - cron: "47 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+# One journey at a time: runs share the staging account, and a cancelled run
+# would leave resources behind.
+concurrency:
+  group: staging-journey
+  cancel-in-progress: false
+
+jobs:
+  journey:
+    # Never for forks: their pull requests get no OIDC token anyway.
+    if: github.repository_owner == 'vappcloud' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    environment: staging-journey
+    timeout-minutes: 60
+    env:
+      VAPPCLOUD_API_URL: ${{ vars.VAPPCLOUD_API_URL }}
+      VAPPCLOUD_ROLE_ARN: ${{ vars.VAPPCLOUD_ROLE_ARN }}
+      VAPPCLOUD_SESSION_NAME: staging-journey-${{ github.run_id }}
+      TF_VAR_account_id: ${{ vars.VAPPCLOUD_JOURNEY_ACCOUNT_ID }}
+      TF_VAR_cloud_connection_id: ${{ vars.VAPPCLOUD_JOURNEY_CLOUD_CONNECTION_ID }}
+      TF_VAR_name_prefix: tf-gh${{ github.run_number }}
+    steps:
+      - name: Check the staging-journey environment
+        run: |
+          missing=""
+          for name in VAPPCLOUD_API_URL VAPPCLOUD_ROLE_ARN TF_VAR_account_id TF_VAR_cloud_connection_id; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          [ -z "$missing" ] || { echo "::error::GitHub Environment 'staging-journey' is missing:$missing (managed by the staging CI bootstrap stack)"; exit 1; }
+          # runner.temp is not available in job-level env.
+          echo "VAPPCLOUD_WEB_IDENTITY_TOKEN_FILE=$RUNNER_TEMP/vappcloud-web-identity-token" >>"$GITHUB_ENV"
+          echo "PROVIDER_BIN_DIR=$RUNNER_TEMP/provider-bin" >>"$GITHUB_ENV"
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.26.12'
+          cache: true
+      - uses: opentofu/setup-opentofu@v2
+        with:
+          tofu_version: 1.12.5
+          tofu_wrapper: false
+      - name: Build the provider from this commit
+        run: go build -o "$PROVIDER_BIN_DIR/terraform-provider-vappcloud" .
+      - name: Show where the runner is (public internet, no VPN)
+        run: |
+          echo "runner public IP: $(curl -fsS https://api.ipify.org)"
+          echo "staging API: $VAPPCLOUD_API_URL -> $(getent hosts "${VAPPCLOUD_API_URL#https://}" | awk '{print $1}')"
+      - name: Journey (apply, update, drift, import, destroy)
+        working-directory: test/journey
+        run: ./coverage.sh
+      - name: Destroy anything a failed or cancelled run left
+        if: always()
+        working-directory: test/journey
+        run: |
+          [ -f terraform.tfstate ] || exit 0
+          left=$(./run.sh tofu state list 2>/dev/null | grep -vc '^data\.' || true)
+          [ "$left" = 0 ] && exit 0
+          echo "::warning::$left resources left; destroying"
+          ./run.sh tofu destroy -auto-approve -no-color -input=false -var-file=journey.tfvars -var round=updated

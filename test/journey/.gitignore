@@ -1,0 +1,6 @@
+.tofurc
+.terraform/
+.terraform.lock.hcl
+*.tfstate*
+*.tfplan
+.coverage.lock
