@@ -57,8 +57,10 @@ func (r *registryResource) Schema(ctx context.Context, _ resource.SchemaRequest,
 		Attributes: map[string]schema.Attribute{
 			"id":         computedID(),
 			"account_id": immutableString("Owning account ID (for example `acc_...`). Changing it replaces the registry."),
-			"vmm_id": immutableString("VMM the registry runs on, for example `default_vmm_id` of a device or compute instance. A " +
-				"member of a node pool is refused. Changing it replaces the registry: **its packages do not move along**."),
+			"vmm_id": immutableString("VMM the registry runs on: `default_vmm_id` of a device or compute instance, or a member of a " +
+				"node pool. It takes 2 CPUs and 2048 MB there. The default VMM of a new server is recorded with 1 CPU and 512 MB and " +
+				"has to be made larger first, in the Console or through the API. Changing it replaces the registry: **its packages " +
+				"do not move along**."),
 			"storage_gb": schema.Int64Attribute{
 				Required: true,
 				MarkdownDescription: "Disk size in GiB, 10-2048. Copies of Docker Hub images use at most half of it. The size " +
