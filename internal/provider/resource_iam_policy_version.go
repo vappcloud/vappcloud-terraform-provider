@@ -114,6 +114,7 @@ func (r *iamPolicyVersionResource) Read(ctx context.Context, req resource.ReadRe
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	setResourceIdentity(ctx, resp.Identity, state.ID.ValueString(), "", &resp.Diagnostics)
 	versions, err := readIAMPolicyVersions(ctx, r.client, state.PolicyID.ValueString())
 	if client.IsNotFound(err) {
 		removeIAMState(ctx, &resp.State)

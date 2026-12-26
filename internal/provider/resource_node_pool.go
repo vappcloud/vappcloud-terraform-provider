@@ -398,6 +398,7 @@ func (r *nodePoolResource) Read(ctx context.Context, req resource.ReadRequest, r
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	setResourceIdentity(ctx, resp.Identity, state.ID.ValueString(), state.AccountID.ValueString(), &resp.Diagnostics)
 	var pool client.NodePool
 	err := r.get(ctx, state.AccountID.ValueString(), state.ID.ValueString(), &pool)
 	if client.IsNotFound(err) || (err == nil && pool.Deleting) {

@@ -96,6 +96,7 @@ func (r *iamGroupResource) Read(ctx context.Context, req resource.ReadRequest, r
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	setResourceIdentity(ctx, resp.Identity, state.ID.ValueString(), "", &resp.Diagnostics)
 	groups, err := readIAMGroups(ctx, r.client)
 	if err != nil {
 		resp.Diagnostics.AddError("Unable to read IAM groups", err.Error())
