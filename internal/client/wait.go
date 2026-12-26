@@ -28,7 +28,9 @@ func (c *Client) GetOperation(ctx context.Context, operationID string) (Operatio
 	return operation, err
 }
 
-func (c *Client) WaitOperation(ctx context.Context, operationID string, timeout time.Duration) (Operation, error) {
+// WaitOperation polls an operation until it ends. The checks run between two polls; the first error of one ends the
+// wait, for an operation that stays "running" although nothing moves any more.
+func (c *Client) WaitOperation(ctx context.Context, operationID string, timeout time.Duration, checks ...func(context.Context) error) (Operation, error) {
 	if operationID == "" {
 		return Operation{State: "succeeded"}, nil
 	}
@@ -55,6 +57,11 @@ func (c *Client) WaitOperation(ctx context.Context, operationID string, timeout 
 		case "pending", "running":
 		default:
 			return op, fmt.Errorf("operation %s returned unknown state %q", operationID, op.State)
+		}
+		for _, check := range checks {
+			if err := check(waitCtx); err != nil {
+				return op, err
+			}
 		}
 		if err := c.sleep(waitCtx, delay); err != nil {
 			return op, fmt.Errorf("operation %s did not complete: %w", operationID, err)
