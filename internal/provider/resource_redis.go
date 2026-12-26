@@ -268,6 +268,7 @@ func (r *redisResource) Update(ctx context.Context, req resource.UpdateRequest, 
 	}
 	account, id := state.AccountID.ValueString(), state.ID.ValueString()
 	plan.CACertificate = state.CACertificate
+	setResourceIdentity(ctx, resp.Identity, id, account, &resp.Diagnostics)
 	if !rotatesRedisPassword(plan, state) {
 		var current client.Redis
 		if err := r.client.Do(ctx, http.MethodGet, redisPath(id, "", account), nil, &current, ""); err != nil {
