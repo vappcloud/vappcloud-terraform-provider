@@ -45,11 +45,11 @@ func pausedRollout(instance client.ApplicationInstance) *client.ConfigurationRol
 func (r *applicationInstanceResource) updateNotPaused(id string) func(context.Context) error {
 	return func(ctx context.Context) error {
 		var current client.ApplicationInstance
-		if err := r.client.Do(ctx, http.MethodGet, applicationPath(id), nil, &current, ""); err != nil {
-			return nil // The operation itself reports what is wrong.
-		}
-		if rollout := pausedRollout(current); rollout != nil {
-			return &updatePausedError{reason: rollout.Reason}
+		// A failed read does not end the wait: the operation itself reports what is wrong.
+		if r.client.Do(ctx, http.MethodGet, applicationPath(id), nil, &current, "") == nil {
+			if rollout := pausedRollout(current); rollout != nil {
+				return &updatePausedError{reason: rollout.Reason}
+			}
 		}
 		return nil
 	}
