@@ -467,3 +467,57 @@ type Zone struct {
 	Kind   string  `json:"kind"`
 	Region string  `json:"region"`
 }
+
+// Redis is the /v1/redis view of a managed cache.
+type Redis struct {
+	ID                string           `json:"id"`
+	AccountID         string           `json:"accountId"`
+	Name              string           `json:"name"`
+	Status            string           `json:"status"`
+	StatusReason      string           `json:"statusReason"`
+	Engine            RedisEngine      `json:"engine"`
+	Profile           string           `json:"profile"`
+	EvictionPolicy    string           `json:"evictionPolicy"`
+	Connection        *RedisConnection `json:"connection,omitempty"`
+	PasswordAvailable bool             `json:"passwordAvailable"`
+	Operations        []RedisOperation `json:"operations"`
+	CreatedAt         string           `json:"createdAt"`
+	PlacementKind     string           `json:"placementKind"`
+	NodePoolID        string           `json:"nodePoolId"`
+	PoolState         string           `json:"poolState"`
+	PoolMessage       string           `json:"poolMessage"`
+}
+
+type RedisEngine struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+}
+
+type RedisConnection struct {
+	Host     string `json:"host"`
+	Port     int64  `json:"port"`
+	Username string `json:"username"`
+}
+
+type RedisOperation struct {
+	ID           string `json:"id"`
+	Kind         string `json:"kind"`
+	State        string `json:"state"`
+	ErrorCode    string `json:"errorCode"`
+	ErrorMessage string `json:"errorMessage"`
+}
+
+// RedisMutation carries the cache and the operation that changes it. Its
+// operation is polled on the cache itself, not on /v1/operations.
+type RedisMutation struct {
+	Resource    Redis  `json:"resource"`
+	OperationID string `json:"operationId"`
+}
+
+type RedisPassword struct {
+	Password string `json:"password"`
+}
+
+type RedisCACertificate struct {
+	PEM string `json:"pem"`
+}

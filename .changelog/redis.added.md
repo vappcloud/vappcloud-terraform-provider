@@ -1,0 +1,1 @@
+New `vappcloud_redis` resource (`/v1/redis`): a managed Redis-compatible cache on a node pool, with its connection details, CA certificate, generated password and password change through `password_version`.
