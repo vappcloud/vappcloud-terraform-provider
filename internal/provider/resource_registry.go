@@ -32,7 +32,7 @@ type registryResourceModel struct {
 	ID                 types.String      `tfsdk:"id"`
 	AccountID          types.String      `tfsdk:"account_id"`
 	VMMID              types.String      `tfsdk:"vmm_id"`
-	StorageGiB         types.Int64       `tfsdk:"storage_gib"`
+	StorageGB          types.Int64       `tfsdk:"storage_gb"`
 	DeletionProtection types.Bool        `tfsdk:"deletion_protection"`
 	URL                types.String      `tfsdk:"url"`
 	Status             types.String      `tfsdk:"status"`
@@ -59,7 +59,7 @@ func (r *registryResource) Schema(ctx context.Context, _ resource.SchemaRequest,
 			"account_id": immutableString("Owning account ID (for example `acc_...`). Changing it replaces the registry."),
 			"vmm_id": immutableString("VMM the registry runs on, for example `default_vmm_id` of a device or compute instance. A " +
 				"member of a node pool is refused. Changing it replaces the registry: **its packages do not move along**."),
-			"storage_gib": schema.Int64Attribute{
+			"storage_gb": schema.Int64Attribute{
 				Required: true,
 				MarkdownDescription: "Disk size in GiB, 10-2048. Copies of Docker Hub images use at most half of it. The size " +
 					"cannot change later: another value replaces the registry, and **its packages do not move along**.",
@@ -97,7 +97,7 @@ func (r *registryResource) ModifyPlan(ctx context.Context, req resource.ModifyPl
 		var plan registryResourceModel
 		resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
 		if resp.Diagnostics.HasError() || plan.AccountID.Equal(state.AccountID) && plan.VMMID.Equal(state.VMMID) &&
-			plan.StorageGiB.Equal(state.StorageGiB) {
+			plan.StorageGB.Equal(state.StorageGB) {
 			return
 		}
 	}
@@ -121,7 +121,7 @@ func (r *registryResource) Create(ctx context.Context, req resource.CreateReques
 	}
 	accountID := plan.AccountID.ValueString()
 	payload := map[string]any{
-		"account_id": accountID, "vmm_id": plan.VMMID.ValueString(), "storage_bytes": plan.StorageGiB.ValueInt64() * gibibyte,
+		"account_id": accountID, "vmm_id": plan.VMMID.ValueString(), "storage_bytes": plan.StorageGB.ValueInt64() * gibibyte,
 	}
 	var created client.RegistryState
 	if err := r.client.Do(ctx, http.MethodPost, registryPath, payload, &created, key); err != nil {
@@ -297,7 +297,7 @@ func (r *registryResource) ImportState(ctx context.Context, req resource.ImportS
 func registryToState(item client.Registry, state *registryResourceModel) {
 	state.ID = types.StringValue(item.ID)
 	state.VMMID = types.StringValue(item.VMMID)
-	state.StorageGiB = types.Int64Value(item.StorageBytes.Int64() / gibibyte)
+	state.StorageGB = types.Int64Value(item.StorageBytes.Int64() / gibibyte)
 	state.URL = types.StringValue(item.URL)
 	state.Status = types.StringValue(item.Status)
 	state.EngineVersion = types.StringValue(item.EngineVersion)

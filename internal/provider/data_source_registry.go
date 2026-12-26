@@ -14,7 +14,7 @@ type registryDataSourceModel struct {
 	AccountID     types.String                      `tfsdk:"account_id"`
 	ID            types.String                      `tfsdk:"id"`
 	VMMID         types.String                      `tfsdk:"vmm_id"`
-	StorageGiB    types.Int64                       `tfsdk:"storage_gib"`
+	StorageGB     types.Int64                       `tfsdk:"storage_gb"`
 	URL           types.String                      `tfsdk:"url"`
 	Status        types.String                      `tfsdk:"status"`
 	EngineVersion types.String                      `tfsdk:"engine_version"`
@@ -41,7 +41,7 @@ func (d *registryDataSource) Schema(_ context.Context, _ datasource.SchemaReques
 			"account_id":     schema.StringAttribute{Required: true, MarkdownDescription: "Account ID (for example `acc_...`)."},
 			"id":             schema.StringAttribute{Computed: true, MarkdownDescription: "Registry ID."},
 			"vmm_id":         schema.StringAttribute{Computed: true, MarkdownDescription: "VMM the registry runs on."},
-			"storage_gib":    schema.Int64Attribute{Computed: true, MarkdownDescription: "Disk size in GiB."},
+			"storage_gb":     schema.Int64Attribute{Computed: true, MarkdownDescription: "Disk size in GiB."},
 			"url":            schema.StringAttribute{Computed: true, MarkdownDescription: "Private address; also the Docker Hub mirror."},
 			"status":         schema.StringAttribute{Computed: true, MarkdownDescription: "Always `ready` here."},
 			"engine_version": schema.StringAttribute{Computed: true, MarkdownDescription: "Version of the registry software."},
@@ -84,7 +84,7 @@ func (d *registryDataSource) Read(ctx context.Context, req datasource.ReadReques
 	}
 	state.ID = types.StringValue(registry.ID)
 	state.VMMID = types.StringValue(registry.VMMID)
-	state.StorageGiB = types.Int64Value(registry.StorageBytes.Int64() / gibibyte)
+	state.StorageGB = types.Int64Value(registry.StorageBytes.Int64() / gibibyte)
 	state.URL = types.StringValue(registry.URL)
 	state.Status = types.StringValue(registry.Status)
 	state.EngineVersion = types.StringValue(registry.EngineVersion)

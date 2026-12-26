@@ -35,7 +35,7 @@ output "npm_address" {
 - `id` (String) Registry ID.
 - `repositories` (Attributes Map) Repositories by name. (see [below for nested schema](#nestedatt--repositories))
 - `status` (String) Always `ready` here.
-- `storage_gib` (Number) Disk size in GiB.
+- `storage_gb` (Number) Disk size in GiB.
 - `url` (String) Private address; also the Docker Hub mirror.
 - `vmm_id` (String) VMM the registry runs on.
 

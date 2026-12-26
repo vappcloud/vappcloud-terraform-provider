@@ -186,7 +186,7 @@ func registryConfig(url, vmm string, gib int, extra string) string {
 resource "vappcloud_registry" "main" {
   account_id  = "acc_net"
   vmm_id      = %q
-  storage_gib = %d
+  storage_gb = %d
   %s
 }
 `, acceptanceProviderBlock(url), vmm, gib, extra)
@@ -233,7 +233,7 @@ data "vappcloud_registry" "main" {
 					resource.TestCheckResourceAttrSet(name, "id"),
 					resource.TestCheckResourceAttr(name, "status", "ready"),
 					resource.TestCheckResourceAttr(name, "url", "http://10.44.9.1:8080"),
-					resource.TestCheckResourceAttr(name, "storage_gib", "50"),
+					resource.TestCheckResourceAttr(name, "storage_gb", "50"),
 					resource.TestCheckResourceAttr(name, "deletion_protection", "true"),
 					resource.TestCheckResourceAttr("vappcloud_registry_repository.team", "url", "http://10.44.9.1:8080/npm/team/"),
 					resource.TestCheckResourceAttr("data.vappcloud_registry.main", "repositories.%", "4"),
@@ -416,7 +416,7 @@ resource "vappcloud_registry_repository" "x" {
 }`, name, format, keep)
 	}
 	registry := func(gib int) string {
-		return fmt.Sprintf("\nresource \"vappcloud_registry\" \"x\" {\n  account_id  = \"acc_net\"\n  vmm_id      = \"vmm-a\"\n  storage_gib = %d\n}", gib)
+		return fmt.Sprintf("\nresource \"vappcloud_registry\" \"x\" {\n  account_id  = \"acc_net\"\n  vmm_id      = \"vmm-a\"\n  storage_gb = %d\n}", gib)
 	}
 	cases := map[string]struct{ config, err string }{
 		"disk too small":    {registry(9), `between 10 and 2048`},

@@ -22,9 +22,9 @@ data "vappcloud_device" "server" {
 }
 
 resource "vappcloud_registry" "main" {
-  account_id  = data.vappcloud_device.server.account_id
-  vmm_id      = data.vappcloud_device.server.default_vmm_id
-  storage_gib = 50
+  account_id = data.vappcloud_device.server.account_id
+  vmm_id     = data.vappcloud_device.server.default_vmm_id
+  storage_gb = 50
 }
 
 output "docker_mirror" {
@@ -38,7 +38,7 @@ output "docker_mirror" {
 ### Required
 
 - `account_id` (String) Owning account ID (for example `acc_...`). Changing it replaces the registry.
-- `storage_gib` (Number) Disk size in GiB, 10-2048. Copies of Docker Hub images use at most half of it. The size cannot change later: another value replaces the registry, and **its packages do not move along**.
+- `storage_gb` (Number) Disk size in GiB, 10-2048. Copies of Docker Hub images use at most half of it. The size cannot change later: another value replaces the registry, and **its packages do not move along**.
 - `vmm_id` (String) VMM the registry runs on, for example `default_vmm_id` of a device or compute instance. A member of a node pool is refused. Changing it replaces the registry: **its packages do not move along**.
 
 ### Optional

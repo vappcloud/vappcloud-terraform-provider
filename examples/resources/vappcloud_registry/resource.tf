@@ -4,9 +4,9 @@ data "vappcloud_device" "server" {
 }
 
 resource "vappcloud_registry" "main" {
-  account_id  = data.vappcloud_device.server.account_id
-  vmm_id      = data.vappcloud_device.server.default_vmm_id
-  storage_gib = 50
+  account_id = data.vappcloud_device.server.account_id
+  vmm_id     = data.vappcloud_device.server.default_vmm_id
+  storage_gb = 50
 }
 
 output "docker_mirror" {
