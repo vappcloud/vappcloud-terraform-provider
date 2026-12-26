@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -222,7 +223,9 @@ func (r *applicationInstanceResource) Schema(ctx context.Context, _ resource.Sch
 				Validators:          []validator.String{stringvalidator.OneOf("round_robin", "connection_persistence")},
 				PlanModifiers:       []planmodifier.String{stringplanmodifier.RequiresReplace()},
 			},
-			"state":            computedString("Deployment state."),
+			"state": computedString("Deployment state. `update_paused` means that the platform paused the last change of `cpu_cores` " +
+				"or `memory_mb` because a new copy did not become ready; the copies from before keep running. The next apply " +
+				"continues the update, or restores the previous version if the configuration no longer asks for the change."),
 			"ready_replicas":   schema.Int64Attribute{Computed: true},
 			"desired_replicas": schema.Int64Attribute{Computed: true},
 			"operation_status": computedString("Latest asynchronous operation state."),
@@ -408,6 +411,16 @@ func (r *applicationInstanceResource) Update(ctx context.Context, req resource.U
 	version := client.Version(state.ResourceVersion.ValueInt64())
 	var result client.Mutation[client.ApplicationInstance]
 	result.Resource.ID = id
+	settled := r.settlePausedUpdate(ctx, id, plan, timeout, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if settled != nil {
+		version = settled.ResourceVersion
+		if runsTemplate(*settled, plan) {
+			groups = slices.DeleteFunc(groups, func(group applicationUpdateGroup) bool { return group.name == "template" })
+		}
+	}
 	for _, group := range groups {
 		result = client.Mutation[client.ApplicationInstance]{}
 		mutate := func(version client.Version) error {
@@ -432,8 +445,7 @@ func (r *applicationInstanceResource) Update(ctx context.Context, req resource.U
 		}
 		if !completeMutation(ctx, r.client, &result, timeout,
 			func(application client.ApplicationInstance) string { return application.ID },
-			func(id string) string { return "/v1/application-instances/" + client.Escape(id) },
-			&resp.Diagnostics,
+			applicationPath, &resp.Diagnostics, r.updateNotPaused(id),
 		) {
 			return
 		}
@@ -590,6 +602,9 @@ func applicationToState(instance client.ApplicationInstance, state *applicationI
 	}
 	installIntentToState(instance, state, diagnostics)
 	state.State = types.StringValue(instance.State)
+	if pausedRollout(instance) != nil {
+		state.State = types.StringValue(applicationUpdatePaused)
+	}
 	state.ReadyReplicas = types.Int64Value(instance.ReadyReplicas)
 	if state.Replicas.IsNull() {
 		state.Replicas = types.Int64Value(instance.DesiredReplicas)
@@ -671,6 +686,7 @@ var (
 	_ resource.ResourceWithConfigure      = &applicationInstanceResource{}
 	_ resource.ResourceWithIdentity       = &applicationInstanceResource{}
 	_ resource.ResourceWithImportState    = &applicationInstanceResource{}
+	_ resource.ResourceWithModifyPlan     = &applicationInstanceResource{}
 	_ resource.ResourceWithValidateConfig = &applicationInstanceResource{}
 )
 

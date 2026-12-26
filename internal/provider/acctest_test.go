@@ -67,10 +67,16 @@ type acceptanceAPI struct {
 	appUpdates int
 	// failNextAppCreate makes the next accepted create's operation fail.
 	failNextAppCreate bool
-	operations        map[string]client.Operation
-	clock             int64
-	conflictVMM       bool
-	accountSeq        int64
+	// pauseNextAppUpdate makes the next change of an app's cpu or memory pause, as the platform does when a new copy
+	// does not become ready. appRolloutActions records how paused updates were ended.
+	pauseNextAppUpdate bool
+	appRolloutActions  []string
+	// appSizeBefore is the size a rollback restores.
+	appSizeBefore client.ApplicationInstance
+	operations    map[string]client.Operation
+	clock         int64
+	conflictVMM   bool
+	accountSeq    int64
 }
 
 func (a *acceptanceAPI) now() time.Time {
@@ -454,7 +460,8 @@ func newAcceptanceServer(t *testing.T) (*httptest.Server, *acceptanceAPI) {
 				Source: in.Source, SecretIDs: in.SecretIDs,
 				Placements:          []client.Placement{{VMMID: "vmm-pool-member", ReplicaCount: in.Replicas}},
 				LoadBalancingPolicy: in.LoadBalancingPolicy,
-				State:               "running", ReadyReplicas: in.Replicas, DesiredReplicas: in.Replicas,
+				CPUCores:            in.CPUCores, MemoryMB: client.Version(in.MemoryMB),
+				State: "running", ReadyReplicas: in.Replicas, DesiredReplicas: in.Replicas,
 				ResourceVersion: 1, CreatedAt: now, UpdatedAt: now,
 			}
 			op := succeededOperation(api, "application.create", app.ID)
@@ -490,12 +497,14 @@ func newAcceptanceServer(t *testing.T) (*httptest.Server, *acceptanceAPI) {
 					MemoryMB        *int64          `json:"memory_mb"`
 					Placements      json.RawMessage `json:"placements"`
 					ResourceVersion client.Version  `json:"resource_version"`
+					RolloutAction   string          `json:"rollout_action"`
+					RolloutID       string          `json:"rollout_id"`
 				}
 				_ = json.NewDecoder(r.Body).Decode(&in)
 				metadata := in.Name != nil || in.Description != nil || len(in.SecretIDs) > 0
 				template := in.CPUCores != nil || in.MemoryMB != nil
 				groups := 0
-				for _, set := range []bool{metadata, template, in.ReplicaCount != nil} {
+				for _, set := range []bool{metadata, template, in.ReplicaCount != nil, in.RolloutAction != ""} {
 					if set {
 						groups++
 					}
@@ -509,8 +518,30 @@ func newAcceptanceServer(t *testing.T) (*httptest.Server, *acceptanceAPI) {
 					http.Error(w, `{"code":"ABORTED","message":"resource version conflict"}`, http.StatusConflict)
 					return
 				}
+				rollout := app.ConfigurationRollout
+				paused := rollout != nil && rollout.State == "paused"
+				switch {
+				case in.RolloutAction == "" && paused:
+					http.Error(w, `{"code":"FAILED_PRECONDITION","message":"another replica or migration operation is active"}`, http.StatusBadRequest)
+					return
+				case in.RolloutAction != "" && (!paused || in.RolloutID != rollout.ID):
+					http.Error(w, `{"code":"FAILED_PRECONDITION","message":"the selected rollout is not paused"}`, http.StatusBadRequest)
+					return
+				case in.RolloutAction != "":
+					api.appRolloutActions = append(api.appRolloutActions, in.RolloutAction)
+					app.ConfigurationRollout = &client.ConfigurationRollout{ID: rollout.ID, State: "succeeded"}
+					if in.RolloutAction == "rollback" {
+						app.CPUCores, app.MemoryMB = api.appSizeBefore.CPUCores, api.appSizeBefore.MemoryMB
+					}
+					app.ReadyReplicas = app.DesiredReplicas
+				}
 				if metadata {
 					app.Name, app.Description, app.SecretIDs = deref(in.Name), deref(in.Description), in.SecretIDs
+				}
+				if template {
+					api.appSizeBefore = app
+					app.CPUCores, app.MemoryMB = *in.CPUCores, client.Version(*in.MemoryMB)
+					app.ConfigurationRollout = &client.ConfigurationRollout{ID: "rollout-" + strconv.Itoa(api.appUpdates), State: "succeeded"}
 				}
 				if in.ReplicaCount != nil {
 					app.DesiredReplicas, app.ReadyReplicas = *in.ReplicaCount, *in.ReplicaCount
@@ -520,6 +551,14 @@ func newAcceptanceServer(t *testing.T) (*httptest.Server, *acceptanceAPI) {
 				app.ResourceVersion++
 				app.UpdatedAt = api.now()
 				op := succeededOperation(api, "application.update", app.ID)
+				if template && api.pauseNextAppUpdate {
+					api.pauseNextAppUpdate = false
+					app.ConfigurationRollout.State = "paused"
+					app.ConfigurationRollout.Reason = "Replacement readiness failed; previous replicas retained"
+					app.ReadyReplicas++ // The new copy stays beside the old one.
+					op.State = "running"
+					api.operations[op.ID] = op
+				}
 				app.Operation = op
 				api.apps[id] = app
 				_ = json.NewEncoder(w).Encode(client.Mutation[client.ApplicationInstance]{Resource: app, Operation: op})

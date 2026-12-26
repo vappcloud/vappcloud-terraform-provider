@@ -166,6 +166,16 @@ type ApplicationInstance struct {
 	TopologySpread *TopologySpread          `json:"topologySpread,omitempty"`
 	// GitHub applications only.
 	Build *RepositoryBuild `json:"build,omitempty"`
+	// The latest rolling change of cpu, memory or source. Empty before the first one.
+	ConfigurationRollout *ConfigurationRollout `json:"configurationRollout,omitempty"`
+}
+
+type ConfigurationRollout struct {
+	ID     string `json:"id"`
+	State  string `json:"state"`
+	Reason string `json:"reason,omitempty"`
+	// Set when the rollout replaces one replica and keeps the configuration.
+	ReplacementReplicaID string `json:"replacementReplicaVappId,omitempty"`
 }
 
 type RepositoryBuild struct {
