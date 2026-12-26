@@ -131,6 +131,7 @@ func (r *cloudConnectionResource) Read(ctx context.Context, req resource.ReadReq
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	setResourceIdentity(ctx, resp.Identity, state.ID.ValueString(), "", &resp.Diagnostics)
 	var current client.CloudConnection
 	if !readResource(ctx, r.client, cloudConnectionsPath+"/"+client.Escape(state.ID.ValueString()), &current, &resp.State, &resp.Diagnostics) {
 		return

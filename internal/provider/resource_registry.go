@@ -20,11 +20,8 @@ import (
 	"github.com/vappcloud/vappcloud-terraform-provider/internal/client"
 )
 
-const (
-	gibibyte = int64(1) << 30
-	// The device builds the registry's image itself on the first create.
-	registryOperationTimeout = 30 * time.Minute
-)
+// The device builds the registry's image itself on the first create.
+const registryOperationTimeout = 30 * time.Minute
 
 // registryPollInterval is a variable so tests do not wait.
 var registryPollInterval = 5 * time.Second
