@@ -1,0 +1,1 @@
+New `vappcloud_registry` and `vappcloud_registry_repository` resources and a `vappcloud_registry` data source: the account's private package registry for npm, NuGet and Cargo, with a Docker Hub proxy. Both resources refuse to delete packages until `deletion_protection = false` is applied.
