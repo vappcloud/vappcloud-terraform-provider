@@ -1,0 +1,1 @@
+terraform import vappcloud_load_balancer.shop account_example/load_balancer_example
