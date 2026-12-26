@@ -256,6 +256,12 @@ data "vappcloud_registry" "main" {
 				ConfigPlanChecks: action("vappcloud_registry_repository.team", plancheck.ResourceActionUpdate),
 				Check:            resource.TestCheckResourceAttr("vappcloud_registry_repository.team", "keep_versions", "0"),
 			},
+			// Deleted in the Console: the next apply creates it again.
+			{
+				PreConfig:        api.with(func() { delete(api.repositories, "team") }),
+				Config:           registryConfig(server.URL, "vmm-a", 50, "") + repositories(0),
+				ConfigPlanChecks: action("vappcloud_registry_repository.team", plancheck.ResourceActionCreate),
+			},
 			// The account alone is enough to import: it has one registry.
 			{ResourceName: name, ImportState: true, ImportStateId: "acc_net", ImportStateVerify: true},
 			{ResourceName: name, ImportState: true, ImportStateIdFunc: accountScopedImportID(name), ImportStateVerify: true},

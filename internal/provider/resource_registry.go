@@ -204,6 +204,8 @@ func (r *registryResource) Read(ctx context.Context, req resource.ReadRequest, r
 		return
 	}
 	accountID := state.AccountID.ValueString()
+	// Also for a registry that is gone: Terraform and OpenTofu 1.11 store no identity, and the framework requires one after every read.
+	setResourceIdentity(ctx, resp.Identity, state.ID.ValueString(), accountID, &resp.Diagnostics)
 	current, err := getRegistry(ctx, r.client, accountID)
 	if err != nil && !client.IsNotFound(err) {
 		resp.Diagnostics.AddError("Unable to read registry", err.Error())

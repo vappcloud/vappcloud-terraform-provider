@@ -138,6 +138,8 @@ func (r *registryRepositoryResource) Read(ctx context.Context, req resource.Read
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	// Also for a repository that is gone, see registryResource.Read.
+	setResourceIdentity(ctx, resp.Identity, state.ID.ValueString(), state.AccountID.ValueString(), &resp.Diagnostics)
 	// The API answers 404 when the account has no registry any more.
 	current, found, err := findRegistryRepository(ctx, r.client, state.AccountID.ValueString(), state.ID.ValueString())
 	if client.IsNotFound(err) || err == nil && !found {
