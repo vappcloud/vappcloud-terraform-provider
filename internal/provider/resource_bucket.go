@@ -301,6 +301,7 @@ func (r *bucketResource) Read(ctx context.Context, req resource.ReadRequest, res
 		return
 	}
 	account, name := state.AccountID.ValueString(), state.ID.ValueString()
+	setResourceIdentity(ctx, resp.Identity, name, account, &resp.Diagnostics)
 	err := r.readBucket(ctx, account, name, &state, &resp.Diagnostics)
 	if client.IsNotFound(err) {
 		gone, checkErr := r.bucketGone(ctx, account, name)
