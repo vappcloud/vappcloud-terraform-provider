@@ -107,7 +107,7 @@ resource "vappcloud_application_instance" "hello" {
 - `placements` (Attributes List) Where the platform placed replicas. (see [below for nested schema](#nestedatt--placements))
 - `ready_replicas` (Number)
 - `resource_version` (Number) Optimistic concurrency version.
-- `state` (String) Deployment state.
+- `state` (String) Deployment state. `update_paused` means that the platform paused the last change of `cpu_cores` or `memory_mb` because a new copy did not become ready; the copies from before keep running. The next apply continues the update, or restores the previous version if the configuration no longer asks for the change.
 - `updated_at` (String) Last update timestamp in RFC3339 format.
 
 <a id="nestedatt--source"></a>
