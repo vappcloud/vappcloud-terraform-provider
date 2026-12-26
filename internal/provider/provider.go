@@ -322,6 +322,7 @@ func (p *vappcloudProvider) Resources(_ context.Context) []func() resource.Resou
 		NewCloudConnectionResource,
 		NewCIDRPoolResource,
 		NewNodePoolResource,
+		NewBucketResource,
 		NewSecurityGroupResource,
 		NewSecurityGroupAttachmentResource,
 	}
