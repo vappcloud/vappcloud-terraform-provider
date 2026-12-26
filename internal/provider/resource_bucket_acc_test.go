@@ -1,0 +1,295 @@
+package provider
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"regexp"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
+
+	"github.com/vappcloud/vappcloud-terraform-provider/internal/client"
+)
+
+type fakeBucket struct {
+	versioning, encryption string
+	blocked                bool
+	tags                   []client.BucketTag
+	revision               int
+}
+
+// bucketAPI mirrors apps/clouds /v1/object-storage: a bucket of a new account
+// is prepared first, settings need the revision last read, a refused request
+// answers 404 like a missing bucket.
+type bucketAPI struct {
+	mu        sync.Mutex
+	preparing map[string]int
+	buckets   map[string]*fakeBucket
+	started   bool
+	off       bool
+	hasObject bool
+}
+
+func newBucketServer(t *testing.T) (*httptest.Server, *bucketAPI) {
+	t.Helper()
+	bucketPollInterval = 5 * time.Millisecond
+	api := &bucketAPI{preparing: map[string]int{}, buckets: map[string]*fakeBucket{}}
+	reply := func(w http.ResponseWriter, value any) { _ = json.NewEncoder(w).Encode(value) }
+	fail := func(w http.ResponseWriter, status int, code, message string) {
+		w.WriteHeader(status)
+		reply(w, map[string]string{"code": code, "message": message})
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		api.mu.Lock()
+		defer api.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if !requireSigV4(w, r) || (r.Method != http.MethodGet && !requireIdempotency(w, r)) {
+			return
+		}
+		body := map[string]any{}
+		if r.Method == http.MethodPost || r.Method == http.MethodPut {
+			_ = json.NewDecoder(r.Body).Decode(&body)
+		}
+		account := r.URL.Query().Get("account_id")
+		if v, ok := body["account_id"]; ok {
+			account = fmt.Sprint(v)
+		}
+		if account != "acc_net" || api.off {
+			fail(w, http.StatusNotFound, "NOT_FOUND", "Object Storage is unavailable")
+			return
+		}
+		if r.URL.Path == "/v1/object-storage" {
+			storage := client.ObjectStorage{State: "disabled"}
+			if api.started {
+				storage.State, storage.Endpoint = "available", "https://storage.internal"
+			}
+			for name := range api.buckets {
+				if api.preparing[name] > 0 {
+					api.preparing[name]--
+					storage.State = "provisioning"
+					storage.PreparingBuckets = append(storage.PreparingBuckets, name)
+					continue
+				}
+				storage.Buckets = append(storage.Buckets, client.BucketSummary{Name: name})
+			}
+			reply(w, storage)
+			return
+		}
+		if r.URL.Path == "/v1/object-storage/buckets" && r.Method == http.MethodPost {
+			name := fmt.Sprint(body["bucket"])
+			bucket := &fakeBucket{versioning: "unversioned", encryption: fmt.Sprint(body["default_encryption"]),
+				blocked: body["block_public_access"] == true}
+			if body["versioning"] == true {
+				bucket.versioning = "enabled"
+			}
+			state := "available"
+			if !api.started {
+				state, api.started, api.preparing[name] = "preparing", true, 2
+			}
+			api.buckets[name] = bucket
+			reply(w, client.BucketCreateResult{State: state, Bucket: name, Region: "eu-central-1"})
+			return
+		}
+		name, setting, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/v1/object-storage/buckets/"), "/")
+		bucket, ok := api.buckets[name]
+		if !ok {
+			fail(w, http.StatusNotFound, "NOT_FOUND", "Bucket not found")
+			return
+		}
+		revision := fmt.Sprintf("rev-%d", bucket.revision)
+		if expected, ok := body["expected_revision"]; ok && expected != revision {
+			fail(w, http.StatusConflict, "ABORTED", "changed; reload before saving")
+			return
+		}
+		switch r.Method + " " + setting {
+		case "GET properties":
+			reply(w, client.BucketProperties{Region: "eu-central-1", ARN: "arn:aws:s3:::" + name, Tags: bucket.tags,
+				TagRevision: revision, TagsState: "configured", DefaultEncryption: bucket.encryption, Versioning: bucket.versioning})
+			return
+		case "GET access":
+			reply(w, client.BucketAccess{BucketBlocked: bucket.blocked})
+			return
+		case "GET encryption":
+			reply(w, client.BucketEncryption{Algorithm: bucket.encryption, Revision: revision})
+			return
+		case "PUT versioning":
+			bucket.versioning = fmt.Sprint(body["state"])
+		case "PUT encryption":
+			bucket.encryption = fmt.Sprint(body["algorithm"])
+		case "PUT public-access-block":
+			if body["expected_blocked"] != bucket.blocked {
+				fail(w, http.StatusConflict, "ABORTED", "The public access setting changed")
+				return
+			}
+			bucket.blocked = body["blocked"] == true
+		case "PUT tags":
+			raw, _ := json.Marshal(body["tags"])
+			bucket.tags = nil
+			_ = json.Unmarshal(raw, &bucket.tags)
+		case "DELETE ":
+			if r.URL.Query().Get("confirmation") != name {
+				fail(w, http.StatusBadRequest, "INVALID_ARGUMENT", "Type the exact bucket name to delete it")
+				return
+			}
+			if api.hasObject {
+				api.hasObject = false
+				fail(w, http.StatusConflict, "FAILED_PRECONDITION", "Bucket still contains objects.")
+				return
+			}
+			delete(api.buckets, name)
+		default:
+			fail(w, http.StatusNotFound, "NOT_FOUND", r.Method+" "+setting)
+			return
+		}
+		bucket.revision++
+		reply(w, map[string]any{})
+	}))
+	t.Cleanup(server.Close)
+	return server, api
+}
+
+func (api *bucketAPI) set(change func()) func() {
+	return func() {
+		api.mu.Lock()
+		defer api.mu.Unlock()
+		change()
+	}
+}
+
+func (api *bucketAPI) checkEmpty(_ *terraform.State) error {
+	api.mu.Lock()
+	defer api.mu.Unlock()
+	if len(api.buckets) != 0 {
+		return fmt.Errorf("%d buckets remain", len(api.buckets))
+	}
+	return nil
+}
+
+func bucketConfig(url, name, extra string) string {
+	return fmt.Sprintf(`
+%s
+
+resource "vappcloud_bucket" "files" {
+  account_id = "acc_net"
+  name       = %q
+  %s
+}
+`, acceptanceProviderBlock(url), name, extra)
+}
+
+func TestAccBucket(t *testing.T) {
+	server, api := newBucketServer(t)
+	const name = "vappcloud_bucket.files"
+	changed := `
+  versioning          = true
+  default_encryption  = "AES256"
+  block_public_access = false
+  tags                = { team = "web", env = "stage" }`
+	action := func(want plancheck.ResourceActionType) resource.ConfigPlanChecks {
+		return resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(name, want)}}
+	}
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: providerFactories(),
+		CheckDestroy:             api.checkEmpty,
+		Steps: []resource.TestStep{
+			{
+				// The first bucket waits for the storage service.
+				Config: bucketConfig(server.URL, "app-files", ""),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "id", "app-files"),
+					resource.TestCheckResourceAttr(name, "region", "eu-central-1"),
+					resource.TestCheckResourceAttr(name, "versioning", "false"),
+					resource.TestCheckResourceAttr(name, "block_public_access", "true"),
+					resource.TestCheckResourceAttr(name, "endpoint", "https://storage.internal"),
+					resource.TestCheckNoResourceAttr(name, "tags.%"),
+				),
+			},
+			{Config: bucketConfig(server.URL, "app-files", ""), PlanOnly: true},
+			{
+				Config:           bucketConfig(server.URL, "app-files", changed),
+				ConfigPlanChecks: action(plancheck.ResourceActionUpdate),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "versioning", "true"),
+					resource.TestCheckResourceAttr(name, "default_encryption", "AES256"),
+					resource.TestCheckResourceAttr(name, "block_public_access", "false"),
+					resource.TestCheckResourceAttr(name, "tags.team", "web"),
+				),
+			},
+			{
+				ResourceName: name, ImportState: true, ImportStateVerify: true,
+				ImportStateIdFunc:       accountScopedImportID(name),
+				ImportStateVerifyIgnore: []string{"timeouts"},
+			},
+			{
+				// Versioning becomes suspended, which reads back as false.
+				Config: bucketConfig(server.URL, "app-files", ""),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "versioning", "false"),
+					resource.TestCheckNoResourceAttr(name, "tags.%"),
+				),
+			},
+			{
+				// A refusal is not a missing bucket: it must not leave the state.
+				PreConfig:   api.set(func() { api.off = true }),
+				Config:      bucketConfig(server.URL, "app-files", ""),
+				ExpectError: regexp.MustCompile(`Unable to read the bucket`),
+			},
+			{
+				PreConfig: api.set(func() { api.off = false }),
+				Config:    bucketConfig(server.URL, "app-files", ""),
+				PlanOnly:  true,
+			},
+			{
+				// Deleted outside Terraform: created again.
+				PreConfig:        api.set(func() { delete(api.buckets, "app-files") }),
+				Config:           bucketConfig(server.URL, "app-files", ""),
+				ConfigPlanChecks: action(plancheck.ResourceActionCreate),
+			},
+			{
+				PreConfig:   api.set(func() { api.hasObject = true }),
+				Config:      bucketConfig(server.URL, "app-files-two", ""),
+				ExpectError: regexp.MustCompile(`Bucket still contains objects`),
+			},
+			{
+				Config:           bucketConfig(server.URL, "app-files-two", `tags = { env = "stage" }`),
+				ConfigPlanChecks: action(plancheck.ResourceActionDestroyBeforeCreate),
+				Check:            resource.TestCheckResourceAttr(name, "tags.env", "stage"),
+			},
+		},
+	})
+}
+
+func TestAccBucketDoesNotTakeOverAnExistingOne(t *testing.T) {
+	server, api := newBucketServer(t)
+	api.started = true
+	api.buckets["app-files"] = &fakeBucket{versioning: "unversioned", encryption: "none", blocked: true}
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: providerFactories(),
+		Steps: []resource.TestStep{{
+			Config:      bucketConfig(server.URL, "app-files", ""),
+			ExpectError: regexp.MustCompile(`The bucket already exists`),
+		}},
+	})
+	if len(api.buckets) != 1 {
+		t.Fatal("the existing bucket was changed")
+	}
+}
+
+func TestAccBucketStorageOff(t *testing.T) {
+	server, api := newBucketServer(t)
+	api.off = true
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: providerFactories(),
+		Steps: []resource.TestStep{{
+			Config:      bucketConfig(server.URL, "app-files", ""),
+			ExpectError: regexp.MustCompile(`Object Storage is not available`),
+		}},
+	})
+}
