@@ -333,10 +333,18 @@ func TestAccRegistryFailedCreate(t *testing.T) {
 }
 
 func TestAccRegistryCreateTimeout(t *testing.T) {
+	// Without a refresh Terraform still believes that the create goes on; what the registry is now has to count.
+	for name, noRefresh := range map[string]bool{"refresh": false, "no refresh": true} {
+		t.Run(name, func(t *testing.T) { testRegistryCreateTimeout(t, noRefresh) })
+	}
+}
+
+func testRegistryCreateTimeout(t *testing.T, noRefresh bool) {
 	server, api := newRegistryServer(t)
 	api.polls = 1 << 30
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: providerFactories(),
+		AdditionalCLIOptions:     &resource.AdditionalCLIOptions{Plan: resource.PlanOptions{NoRefresh: noRefresh}},
 		Steps: []resource.TestStep{
 			{
 				Config:      registryConfig(server.URL, "vmm-a", 50, `timeouts = { create = "50ms" }`),
@@ -358,6 +366,7 @@ func TestAccRegistryCreateTimeout(t *testing.T) {
 					return nil
 				},
 			},
+			// Deleted in the Console, and no longer in the configuration: nothing is left to protect.
 			{PreConfig: api.with(func() { api.registry = nil }), Config: acceptanceProviderBlock(server.URL)},
 		},
 	})

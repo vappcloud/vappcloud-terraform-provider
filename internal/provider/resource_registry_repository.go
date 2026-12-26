@@ -97,7 +97,17 @@ func (r *registryRepositoryResource) ModifyPlan(ctx context.Context, req resourc
 			return
 		}
 	}
+	if r.client != nil && r.gone(ctx, state) {
+		return
+	}
 	refuseProtected(state.DeletionProtection, "repository", &resp.Diagnostics)
+}
+
+// gone reports that the repository does not exist any more. An answer that
+// does not come, for example from a registry that is offline, is not proof.
+func (r *registryRepositoryResource) gone(ctx context.Context, state registryRepositoryResourceModel) bool {
+	_, found, err := findRegistryRepository(ctx, r.client, state.AccountID.ValueString(), state.ID.ValueString())
+	return client.IsNotFound(err) || err == nil && !found
 }
 
 func (m registryRepositoryResourceModel) payload() map[string]any {
@@ -185,7 +195,7 @@ func (r *registryRepositoryResource) Update(ctx context.Context, req resource.Up
 func (r *registryRepositoryResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
 	var state registryRepositoryResourceModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
-	if resp.Diagnostics.HasError() || refuseProtected(state.DeletionProtection, "repository", &resp.Diagnostics) {
+	if resp.Diagnostics.HasError() || r.gone(ctx, state) || refuseProtected(state.DeletionProtection, "repository", &resp.Diagnostics) {
 		return
 	}
 	key := createMutationKey(&resp.Diagnostics, "vappcloud_registry_repository.delete")

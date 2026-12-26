@@ -84,19 +84,16 @@ func (r *registryResource) IdentitySchema(_ context.Context, _ resource.Identity
 	resp.IdentitySchema = identitySchema(true)
 }
 
-// holdsPackages tells a registry that ran from a create that never finished:
-// only the first can hold packages, so only it is protected.
-func (m registryResourceModel) holdsPackages() bool { return m.Status.ValueString() == registryReady }
-
 // ModifyPlan refuses the loss of a protected registry when planning, before
-// anything else in the configuration has changed.
+// anything else in the configuration has changed. A create that never finished
+// holds no packages and is not protected.
 func (r *registryResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	if req.State.Raw.IsNull() {
 		return
 	}
 	var state registryResourceModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
-	if resp.Diagnostics.HasError() || !state.holdsPackages() {
+	if resp.Diagnostics.HasError() || state.Status.ValueString() != registryReady {
 		return
 	}
 	if !req.Plan.Raw.IsNull() {
@@ -104,6 +101,13 @@ func (r *registryResource) ModifyPlan(ctx context.Context, req resource.ModifyPl
 		resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
 		if resp.Diagnostics.HasError() || plan.AccountID.Equal(state.AccountID) && plan.VMMID.Equal(state.VMMID) &&
 			plan.StorageGiB.Equal(state.StorageGiB) {
+			return
+		}
+	}
+	// Terraform before 1.12 plans the removal of a registry that it has just found gone.
+	if r.client != nil {
+		current, err := getRegistry(ctx, r.client, state.AccountID.ValueString())
+		if client.IsNotFound(err) || err == nil && (current == nil || current.ID != state.ID.ValueString()) {
 			return
 		}
 	}
@@ -240,7 +244,7 @@ func (r *registryResource) Delete(ctx context.Context, req resource.DeleteReques
 	var state registryResourceModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	timeout := deleteTimeout(ctx, state.Timeouts, registryOperationTimeout, &resp.Diagnostics)
-	if resp.Diagnostics.HasError() || state.holdsPackages() && refuseProtected(state.DeletionProtection, "registry", &resp.Diagnostics) {
+	if resp.Diagnostics.HasError() {
 		return
 	}
 	accountID, id := state.AccountID.ValueString(), state.ID.ValueString()
@@ -253,6 +257,10 @@ func (r *registryResource) Delete(ctx context.Context, req resource.DeleteReques
 	}
 	if err != nil {
 		resp.Diagnostics.AddError("Unable to read registry before its deletion", err.Error())
+		return
+	}
+	// The state may be old: a create that timed out can have finished since.
+	if current.Status == registryReady && refuseProtected(state.DeletionProtection, "registry", &resp.Diagnostics) {
 		return
 	}
 	key := createMutationKey(&resp.Diagnostics, "vappcloud_registry.delete")
