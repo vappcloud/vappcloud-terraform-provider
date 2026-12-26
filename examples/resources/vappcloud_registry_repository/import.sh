@@ -1,0 +1,1 @@
+terraform import vappcloud_registry_repository.team acc_example/team-npm

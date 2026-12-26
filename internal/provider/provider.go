@@ -324,6 +324,8 @@ func (p *vappcloudProvider) Resources(_ context.Context) []func() resource.Resou
 		NewNodePoolResource,
 		NewSecurityGroupResource,
 		NewSecurityGroupAttachmentResource,
+		NewRegistryResource,
+		NewRegistryRepositoryResource,
 	}
 }
 
@@ -350,6 +352,7 @@ func (p *vappcloudProvider) DataSources(_ context.Context) []func() datasource.D
 		NewApplicationInstanceDataSource,
 		NewOperationDataSource,
 		NewZonesDataSource,
+		NewRegistryDataSource,
 	}
 }
 
