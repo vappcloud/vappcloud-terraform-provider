@@ -100,7 +100,8 @@ func (r *sshKeyResource) Create(ctx context.Context, req resource.CreateRequest,
 	payload := map[string]any{"name": plan.Name.ValueString(), "public_key": plan.PublicKey.ValueString()}
 	var created client.SSHKey
 	if err := r.client.Do(ctx, http.MethodPost, "/v1/iam/ssh-keys", payload, &created, key); err != nil {
-		addMutationDiagnostic(&resp.Diagnostics, "create SSH key (a key that was removed before cannot be added again)", err)
+		resp.Diagnostics.AddError("Unable to add the SSH key", err.Error()+
+			"\n\nIf the key is \"already registered\", you have it already, or you removed it before. The platform never accepts a removed key again; use a new key pair.")
 		return
 	}
 	sshKeyToState(created, &plan)
