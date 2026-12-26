@@ -245,6 +245,7 @@ func (r *redisResource) Read(ctx context.Context, req resource.ReadRequest, resp
 		return
 	}
 	account, id := state.AccountID.ValueString(), state.ID.ValueString()
+	setResourceIdentity(ctx, resp.Identity, id, account, &resp.Diagnostics)
 	var current client.Redis
 	if !readResource(ctx, r.client, redisPath(id, "", account), &current, &resp.State, &resp.Diagnostics) {
 		return
