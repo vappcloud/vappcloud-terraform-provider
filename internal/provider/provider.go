@@ -342,6 +342,8 @@ func (p *vappcloudProvider) Resources(_ context.Context) []func() resource.Resou
 		NewMailWebhookResource,
 		NewSecurityGroupResource,
 		NewSecurityGroupAttachmentResource,
+		NewKMSResource,
+		NewKMSKeyResource,
 		NewRegistryResource,
 		NewRegistryRepositoryResource,
 		NewRegistryAccessKeyResource,

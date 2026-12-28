@@ -1,0 +1,1 @@
+New resources for the managed KMS: `vappcloud_kms` (the account's own key service, on one VMM or on three) and `vappcloud_kms_key`. Access keys for apps are created in the Console, because their secret must not be in a Terraform state.
