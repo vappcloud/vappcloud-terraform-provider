@@ -63,7 +63,8 @@ func (r *postgresqlResource) Metadata(_ context.Context, req resource.MetadataRe
 func (r *postgresqlResource) Schema(ctx context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "A managed, highly available PostgreSQL database on a node pool (`vappcloud_node_pool`): three " +
-			"copies on three different workers, with automatic failover. The pool needs three ready workers. Clients connect " +
+			"copies on three different workers, with automatic failover. The pool needs three ready workers (`min_members = 3` for " +
+			"your own servers) and `vappcloud_rendezvous`, which connects them. Clients connect " +
 			"from the account's private network.",
 		Attributes: map[string]schema.Attribute{
 			"id":         computedID(),

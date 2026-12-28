@@ -1,0 +1,1 @@
+terraform import vappcloud_rendezvous.main account_example/rendezvous_example

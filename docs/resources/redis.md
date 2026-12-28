@@ -43,7 +43,7 @@ output "redis_password" {
 ### Optional
 
 - `eviction_policy` (String) What happens when the cache is full, such as `allkeys-lru` or `noeviction`. Unset uses the platform's recommended policy. Changing it replaces the cache.
-- `member_count` (Number) Number of copies: `1` runs on one worker; `2` is highly available and needs three ready workers in the pool. Unset uses the platform's default. Going from 1 to 2 keeps the password but **starts with an empty cache**, and clients must then connect through `sentinels`. Going from 2 to 1 replaces the cache.
+- `member_count` (Number) Number of copies: `1` runs on one worker; `2` is highly available and needs three ready workers in the pool (`min_members = 3` for your own servers) and `vappcloud_rendezvous`, which connects them. Unset uses the platform's default. Going from 1 to 2 keeps the password but **starts with an empty cache**, and clients must then connect through `sentinels`. Going from 2 to 1 replaces the cache.
 - `password_version` (Number) Change this number to get a new generated password. The cache restarts and the old password stops working.
 - `timeouts` (Attributes) (see [below for nested schema](#nestedatt--timeouts))
 
