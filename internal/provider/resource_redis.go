@@ -89,7 +89,7 @@ func (r *redisResource) Schema(ctx context.Context, _ resource.SchemaRequest, re
 			"member_count": schema.Int64Attribute{
 				Optional: true, Computed: true,
 				MarkdownDescription: "Number of copies: `1` runs on one worker; `2` is highly available and needs three ready " +
-					"workers in the pool. Unset uses the platform's default. Going from 1 to 2 keeps the password but " +
+					"workers in the pool (`min_members = 3` for your own servers) and `vappcloud_rendezvous`, which connects them. Unset uses the platform's default. Going from 1 to 2 keeps the password but " +
 					"**starts with an empty cache**, and clients must then connect through `sentinels`. Going from 2 to 1 " +
 					"replaces the cache.",
 				Validators:    []validator.Int64{int64validator.OneOf(1, 2)},

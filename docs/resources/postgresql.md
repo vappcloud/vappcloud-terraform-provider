@@ -3,12 +3,12 @@
 page_title: "vappcloud_postgresql Resource - VAppCloud"
 subcategory: "Managed Resources"
 description: |-
-  A managed, highly available PostgreSQL database on a node pool (vappcloud_node_pool): three copies on three different workers, with automatic failover. The pool needs three ready workers. Clients connect from the account's private network.
+  A managed, highly available PostgreSQL database on a node pool (vappcloud_node_pool): three copies on three different workers, with automatic failover. The pool needs three ready workers (min_members = 3 for your own servers) and vappcloud_rendezvous, which connects them. Clients connect from the account's private network.
 ---
 
 # vappcloud_postgresql (Resource)
 
-A managed, highly available PostgreSQL database on a node pool (`vappcloud_node_pool`): three copies on three different workers, with automatic failover. The pool needs three ready workers. Clients connect from the account's private network.
+A managed, highly available PostgreSQL database on a node pool (`vappcloud_node_pool`): three copies on three different workers, with automatic failover. The pool needs three ready workers (`min_members = 3` for your own servers) and `vappcloud_rendezvous`, which connects them. Clients connect from the account's private network.
 
 ## Example Usage
 
