@@ -118,6 +118,7 @@ func (r *iamPolicyResource) Read(ctx context.Context, req resource.ReadRequest, 
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	setResourceIdentity(ctx, resp.Identity, state.ID.ValueString(), state.AccountID.ValueString(), &resp.Diagnostics)
 	var policy client.IAMPolicy
 	if !readResource(ctx, r.client, "/v1/iam/policies/"+client.Escape(state.ID.ValueString()), &policy, &resp.State, &resp.Diagnostics) {
 		return

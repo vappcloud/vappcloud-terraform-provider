@@ -163,6 +163,7 @@ func (r *iamRoleResource) Read(ctx context.Context, req resource.ReadRequest, re
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	setResourceIdentity(ctx, resp.Identity, state.ID.ValueString(), state.AccountID.ValueString(), &resp.Diagnostics)
 	var role client.IAMRole
 	if !readResource(ctx, r.client, "/v1/iam/roles/"+client.Escape(state.ID.ValueString()), &role, &resp.State, &resp.Diagnostics) {
 		return

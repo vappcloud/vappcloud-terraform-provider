@@ -275,6 +275,7 @@ func (r *securityGroupResource) Read(ctx context.Context, req resource.ReadReque
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	setResourceIdentity(ctx, resp.Identity, state.ID.ValueString(), state.AccountID.ValueString(), &resp.Diagnostics)
 	account, err := accountNumber(ctx, r.client, state.AccountID.ValueString())
 	if client.IsNotFound(err) {
 		resp.State.RemoveResource(ctx)

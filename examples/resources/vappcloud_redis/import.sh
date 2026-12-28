@@ -1,0 +1,1 @@
+terraform import vappcloud_redis.sessions account_example/redis_example

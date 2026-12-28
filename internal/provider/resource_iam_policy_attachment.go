@@ -101,6 +101,7 @@ func (r *iamPolicyAttachmentResource) Read(ctx context.Context, req resource.Rea
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	setResourceIdentity(ctx, resp.Identity, state.ID.ValueString(), "", &resp.Diagnostics)
 	attachment, found, err := findIAMPolicyAttachment(ctx, r.client, state.PolicyID.ValueString(), state.TargetType.ValueString(), state.TargetID.ValueString())
 	if err != nil {
 		resp.Diagnostics.AddError("Unable to read IAM policy attachment", err.Error())

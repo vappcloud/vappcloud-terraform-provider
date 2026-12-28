@@ -209,7 +209,7 @@ func formatTime(t time.Time) types.String {
 	return types.StringValue(t.UTC().Format(time.RFC3339))
 }
 
-func waitMutation(ctx context.Context, c *client.Client, operation client.Operation, operationID string, timeout time.Duration, diagnostics *diag.Diagnostics) (client.Operation, bool) {
+func waitMutation(ctx context.Context, c *client.Client, operation client.Operation, operationID string, timeout time.Duration, diagnostics *diag.Diagnostics, checks ...func(context.Context) error) (client.Operation, bool) {
 	id := operation.ID
 	if id == "" {
 		id = operationID
@@ -217,9 +217,9 @@ func waitMutation(ctx context.Context, c *client.Client, operation client.Operat
 	if id == "" {
 		return operation, true
 	}
-	completed, err := c.WaitOperation(ctx, id, timeout)
+	completed, err := c.WaitOperation(ctx, id, timeout, checks...)
 	if err != nil {
-		diagnostics.AddError("VAppCloud operation failed", err.Error())
+		addWaitDiagnostic(diagnostics, err)
 		return completed, false
 	}
 	return completed, true
@@ -233,8 +233,9 @@ func completeMutation[T any](
 	resourceID func(T) string,
 	readPath func(string) string,
 	diagnostics *diag.Diagnostics,
+	checks ...func(context.Context) error,
 ) bool {
-	completed, ok := waitMutation(ctx, c, result.Operation, result.OperationID, timeout, diagnostics)
+	completed, ok := waitMutation(ctx, c, result.Operation, result.OperationID, timeout, diagnostics, checks...)
 	if !ok || diagnostics.HasError() {
 		return false
 	}

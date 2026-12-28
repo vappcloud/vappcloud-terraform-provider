@@ -87,8 +87,8 @@ func TestProviderContract(t *testing.T) {
 			t.Errorf("missing resource %s", name)
 		}
 	}
-	if len(p.DataSources(context.Background())) != 21 {
-		t.Fatalf("expected 21 data sources, got %d", len(p.DataSources(context.Background())))
+	if len(p.DataSources(context.Background())) != 22 {
+		t.Fatalf("expected 22 data sources, got %d", len(p.DataSources(context.Background())))
 	}
 }
 
