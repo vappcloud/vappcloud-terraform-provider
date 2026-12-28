@@ -19,6 +19,7 @@ import (
 const (
 	registryPath             = "/v1/registry"
 	registryRepositoriesPath = "/v1/registry/repositories"
+	registryKeysPath         = "/v1/registry/keys"
 
 	registryReady    = "ready"
 	registryFailed   = "failed"

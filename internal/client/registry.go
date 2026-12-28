@@ -30,3 +30,24 @@ type RegistryRepository struct {
 type RegistryRepositoryList struct {
 	Items []RegistryRepository `json:"items"`
 }
+
+// RegistryKey is an access key of the registry; the API never lists its secret.
+type RegistryKey struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	Access    string    `json:"access"`
+	CreatedAt time.Time `json:"createdAt"`
+	ExpiresAt time.Time `json:"expiresAt"`
+	Expired   bool      `json:"expired"`
+}
+
+type RegistryKeyList struct {
+	Items []RegistryKey `json:"items"`
+}
+
+// RegistryKeyCreated answers a create. Secret is set only when the platform
+// made the secret itself.
+type RegistryKeyCreated struct {
+	Key    RegistryKey `json:"key"`
+	Secret string      `json:"secret"`
+}

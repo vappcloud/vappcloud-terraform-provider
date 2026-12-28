@@ -334,6 +334,7 @@ func (p *vappcloudProvider) Resources(_ context.Context) []func() resource.Resou
 		NewSecurityGroupAttachmentResource,
 		NewRegistryResource,
 		NewRegistryRepositoryResource,
+		NewRegistryAccessKeyResource,
 	}
 }
 

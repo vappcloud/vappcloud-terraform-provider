@@ -1,0 +1,1 @@
+terraform import vappcloud_registry_access_key.ci acc_example/6f1d2c3b-0000-4000-8000-000000000000
