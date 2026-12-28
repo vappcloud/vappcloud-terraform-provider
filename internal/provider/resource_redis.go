@@ -10,11 +10,13 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
@@ -35,12 +37,17 @@ type redisResourceModel struct {
 	Profile         types.String      `tfsdk:"profile"`
 	EvictionPolicy  types.String      `tfsdk:"eviction_policy"`
 	NodePoolID      types.String      `tfsdk:"node_pool_id"`
+	MemberCount     types.Int64       `tfsdk:"member_count"`
 	PasswordVersion types.Int64       `tfsdk:"password_version"`
 	EngineVersion   types.String      `tfsdk:"engine_version"`
 	Status          types.String      `tfsdk:"status"`
 	Host            types.String      `tfsdk:"host"`
 	Port            types.Int64       `tfsdk:"port"`
 	Username        types.String      `tfsdk:"username"`
+	Members         types.List        `tfsdk:"members"`
+	Sentinels       types.List        `tfsdk:"sentinels"`
+	SentinelPort    types.Int64       `tfsdk:"sentinel_port"`
+	SentinelGroup   types.String      `tfsdk:"sentinel_group"`
 	Password        types.String      `tfsdk:"password"`
 	CACertificate   types.String      `tfsdk:"ca_certificate"`
 	CreatedAt       types.String      `tfsdk:"created_at"`
@@ -79,6 +86,15 @@ func (r *redisResource) Schema(ctx context.Context, _ resource.SchemaRequest, re
 				},
 			},
 			"node_pool_id": immutableString("ID of the node pool that runs the cache. Changing it replaces the cache."),
+			"member_count": schema.Int64Attribute{
+				Optional: true, Computed: true,
+				MarkdownDescription: "Number of copies: `1` runs on one worker; `2` is highly available and needs three ready " +
+					"workers in the pool. Unset uses the platform's default. Going from 1 to 2 keeps the password but " +
+					"**starts with an empty cache**, and clients must then connect through `sentinels`. Going from 2 to 1 " +
+					"replaces the cache.",
+				Validators:    []validator.Int64{int64validator.OneOf(1, 2)},
+				PlanModifiers: []planmodifier.Int64{int64planmodifier.UseStateForUnknown()},
+			},
 			"password_version": schema.Int64Attribute{
 				Optional: true,
 				MarkdownDescription: "Change this number to get a new generated password. The cache restarts and the " +
@@ -93,6 +109,22 @@ func (r *redisResource) Schema(ctx context.Context, _ resource.SchemaRequest, re
 				PlanModifiers: []planmodifier.Int64{int64planmodifier.UseStateForUnknown()},
 			},
 			"username": immutableComputedString("User name to connect with."),
+			"members": schema.ListAttribute{
+				Computed: true, ElementType: types.StringType,
+				MarkdownDescription: "Private DNS names of the copies.",
+				PlanModifiers:       []planmodifier.List{listplanmodifier.UseStateForUnknown()},
+			},
+			"sentinels": schema.ListAttribute{
+				Computed: true, ElementType: types.StringType,
+				MarkdownDescription: "Private DNS names of the Sentinels of a cache with two copies; empty with one. Clients ask " +
+					"a Sentinel for the current primary, with the same user name, password and TLS.",
+				PlanModifiers: []planmodifier.List{listplanmodifier.UseStateForUnknown()},
+			},
+			"sentinel_port": schema.Int64Attribute{
+				Computed: true, MarkdownDescription: "TLS port of the Sentinels; null with one copy.",
+				PlanModifiers: []planmodifier.Int64{int64planmodifier.UseStateForUnknown()},
+			},
+			"sentinel_group": immutableComputedString("Group name to ask the Sentinels for; null with one copy."),
 			"password": schema.StringAttribute{
 				Computed: true, Sensitive: true,
 				MarkdownDescription: "Generated password. The platform shows each password once, so the provider reads it " +
@@ -110,7 +142,8 @@ func (r *redisResource) IdentitySchema(_ context.Context, _ resource.IdentitySch
 	resp.IdentitySchema = identitySchema(true)
 }
 
-// ModifyPlan keeps the password known unless this plan changes it.
+// ModifyPlan keeps the password known unless this plan changes it, and decides
+// what a new number of copies means: the platform can only add one in place.
 func (r *redisResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	if req.Plan.Raw.IsNull() || req.State.Raw.IsNull() || len(resp.RequiresReplace) > 0 {
 		return
@@ -118,9 +151,29 @@ func (r *redisResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanR
 	var plan, state redisResourceModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
-	if !resp.Diagnostics.HasError() && !rotatesRedisPassword(plan, state) {
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if !rotatesRedisPassword(plan, state) {
 		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("password"), state.Password)...)
 	}
+	if plan.MemberCount.Equal(state.MemberCount) || state.MemberCount.IsNull() {
+		return
+	}
+	if !plan.MemberCount.IsUnknown() && plan.MemberCount.ValueInt64() < state.MemberCount.ValueInt64() {
+		resp.RequiresReplace = append(resp.RequiresReplace, path.Root("member_count"))
+	}
+	for name, unknown := range map[string]any{
+		"host": types.StringUnknown(), "members": types.ListUnknown(types.StringType), "sentinels": types.ListUnknown(types.StringType),
+		"sentinel_port": types.Int64Unknown(), "sentinel_group": types.StringUnknown(),
+	} {
+		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root(name), unknown)...)
+	}
+}
+
+// addsRedisCopies: the platform converts a single cache in place.
+func addsRedisCopies(plan, state redisResourceModel) bool {
+	return !plan.MemberCount.IsNull() && !plan.MemberCount.IsUnknown() && plan.MemberCount.ValueInt64() > state.MemberCount.ValueInt64()
 }
 
 // rotatesRedisPassword: removing password_version changes nothing.
@@ -210,6 +263,10 @@ func (r *redisResource) Create(ctx context.Context, req resource.CreateRequest, 
 		"eviction_policy": plan.EvictionPolicy.ValueString(),
 		"node_pool_id":    plan.NodePoolID.ValueString(),
 	}
+	wanted := plan.MemberCount
+	if !wanted.IsNull() && !wanted.IsUnknown() {
+		payload["member_count"] = wanted.ValueInt64()
+	}
 	var created client.RedisMutation
 	if err := r.client.Do(ctx, http.MethodPost, "/v1/redis", payload, &created, key); err != nil {
 		addMutationDiagnostic(&resp.Diagnostics, "create Redis", err)
@@ -230,6 +287,12 @@ func (r *redisResource) Create(ctx context.Context, req resource.CreateRequest, 
 		return
 	}
 	redisToState(current, &plan)
+	if !wanted.IsUnknown() && !wanted.IsNull() && !wanted.Equal(plan.MemberCount) {
+		resp.Diagnostics.AddError("The platform ignored member_count", fmt.Sprintf(
+			"The cache runs %d copies instead of %d: this platform does not support choosing the number of copies yet. Remove member_count.",
+			plan.MemberCount.ValueInt64(), wanted.ValueInt64()))
+		return
+	}
 	r.readCACertificate(ctx, account, id, &plan, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
 		return
@@ -247,7 +310,20 @@ func (r *redisResource) Read(ctx context.Context, req resource.ReadRequest, resp
 	account, id := state.AccountID.ValueString(), state.ID.ValueString()
 	setResourceIdentity(ctx, resp.Identity, id, account, &resp.Diagnostics)
 	var current client.Redis
-	if !readResource(ctx, r.client, redisPath(id, "", account), &current, &resp.State, &resp.Diagnostics) {
+	err := r.client.Do(ctx, http.MethodGet, redisPath(id, "", account), nil, &current, "")
+	if client.IsNotFound(err) {
+		// The API also answers 404 to credentials that may not see the account;
+		// only a list they may read proves the cache is gone.
+		var list struct {
+			Items []client.Redis `json:"items"`
+		}
+		if r.client.Do(ctx, http.MethodGet, "/v1/redis?"+url.Values{"account_id": {account}}.Encode(), nil, &list, "") == nil {
+			resp.State.RemoveResource(ctx)
+			return
+		}
+	}
+	if err != nil {
+		resp.Diagnostics.AddError("Unable to read VAppCloud resource", err.Error())
 		return
 	}
 	redisToState(current, &state)
@@ -258,7 +334,7 @@ func (r *redisResource) Read(ctx context.Context, req resource.ReadRequest, resp
 	setResourceIdentity(ctx, resp.Identity, id, account, &resp.Diagnostics)
 }
 
-// Update only ever changes the password; everything else replaces the cache.
+// Update adds copies and changes the password; everything else replaces the cache.
 func (r *redisResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	var plan, state redisResourceModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
@@ -270,6 +346,26 @@ func (r *redisResource) Update(ctx context.Context, req resource.UpdateRequest, 
 	account, id := state.AccountID.ValueString(), state.ID.ValueString()
 	plan.CACertificate = state.CACertificate
 	setResourceIdentity(ctx, resp.Identity, id, account, &resp.Diagnostics)
+	if addsRedisCopies(plan, state) {
+		key := createMutationKey(&resp.Diagnostics, "vappcloud_redis.convert")
+		if resp.Diagnostics.HasError() {
+			return
+		}
+		var converted client.RedisMutation
+		if err := r.client.Do(ctx, http.MethodPost, "/v1/redis/"+client.Escape(id)+"/upgrade",
+			map[string]any{"account_id": account, "member_count": plan.MemberCount.ValueInt64()}, &converted, key); err != nil {
+			addMutationDiagnostic(&resp.Diagnostics, "add copies to Redis", err)
+			return
+		}
+		current, err := r.waitRedis(ctx, account, id, converted.OperationID, timeout)
+		if err != nil {
+			resp.Diagnostics.AddError("The Redis cache did not get its copies", err.Error())
+			return
+		}
+		// Saved now, so a password change that fails afterwards does not hide the new copies.
+		redisToState(current, &state)
+		resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
+	}
 	if !rotatesRedisPassword(plan, state) {
 		var current client.Redis
 		if err := r.client.Do(ctx, http.MethodGet, redisPath(id, "", account), nil, &current, ""); err != nil {
@@ -347,12 +443,32 @@ func redisToState(item client.Redis, state *redisResourceModel) {
 	state.EngineVersion = types.StringValue(item.Engine.Version)
 	state.Status = types.StringValue(item.Status)
 	state.CreatedAt = types.StringValue(item.CreatedAt)
+	state.MemberCount = types.Int64Value(max(item.MemberCount, 1))
 	state.Host, state.Port, state.Username = types.StringNull(), types.Int64Null(), types.StringNull()
+	state.Members, state.Sentinels = types.ListNull(types.StringType), types.ListNull(types.StringType)
+	state.SentinelPort, state.SentinelGroup = types.Int64Null(), types.StringNull()
 	if item.Connection != nil {
 		state.Host = types.StringValue(item.Connection.Host)
 		state.Port = types.Int64Value(item.Connection.Port)
 		state.Username = types.StringValue(item.Connection.Username)
+		members := item.Connection.Members
+		if len(members) == 0 {
+			members = []string{item.Connection.Host}
+		}
+		state.Members, state.Sentinels = stringList(members), stringList(item.Connection.Sentinels)
+		if len(item.Connection.Sentinels) > 0 {
+			state.SentinelPort = types.Int64Value(item.Connection.SentinelPort)
+			state.SentinelGroup = types.StringValue(item.Connection.SentinelGroup)
+		}
 	}
+}
+
+func stringList(items []string) types.List {
+	values := make([]attr.Value, len(items))
+	for i, item := range items {
+		values[i] = types.StringValue(item)
+	}
+	return types.ListValueMust(types.StringType, values)
 }
 
 var (

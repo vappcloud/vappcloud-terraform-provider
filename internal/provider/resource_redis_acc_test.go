@@ -21,11 +21,13 @@ import (
 // redisAPI mirrors apps/clouds /v1/redis: operations live on the cache, the
 // connection is withheld until it is ready and each password is shown once.
 type redisAPI struct {
-	mu         sync.Mutex
-	seq        int
-	passwords  int
-	caches     map[string]*client.Redis
-	failCreate bool
+	mu          sync.Mutex
+	seq         int
+	passwords   int
+	caches      map[string]*client.Redis
+	failCreate  bool
+	oldPlatform bool // single caches only: no member_count
+	hidden      bool // credentials that may not see the account: 404 for everything
 }
 
 func newRedisServer(t *testing.T) (*httptest.Server, *redisAPI) {
@@ -58,7 +60,16 @@ func newRedisServer(t *testing.T) (*httptest.Server, *redisAPI) {
 			cache.Status = "failed"
 		default:
 			operation.State, cache.Status, cache.PasswordAvailable = "succeeded", "ready", true
+			if operation.Kind == "upgrade" {
+				cache.MemberCount = 2
+				cache.PasswordAvailable = false
+			}
 			cache.Connection = &client.RedisConnection{Host: cache.Name + ".cache.internal", Port: 6379, Username: "default"}
+			if cache.MemberCount == 2 {
+				cache.Connection = &client.RedisConnection{Host: "a.cache.internal", Port: 6379, Username: "default",
+					Members:   []string{"a.cache.internal", "b.cache.internal"},
+					Sentinels: []string{"s1.cache.internal", "s2.cache.internal", "s3.cache.internal"}, SentinelPort: 26379, SentinelGroup: "cache"}
+			}
 		}
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -76,6 +87,10 @@ func newRedisServer(t *testing.T) (*httptest.Server, *redisAPI) {
 		if v, ok := body["account_id"]; ok {
 			account = fmt.Sprint(v)
 		}
+		if api.hidden {
+			fail(w, http.StatusNotFound, "NOT_FOUND", "account not found")
+			return
+		}
 		if account != "acc_net" {
 			fail(w, http.StatusForbidden, "PERMISSION_DENIED", "Account access denied")
 			return
@@ -90,8 +105,22 @@ func newRedisServer(t *testing.T) (*httptest.Server, *redisAPI) {
 				Engine: client.RedisEngine{Name: "Valkey", Version: "9.0.0"}, Profile: fmt.Sprint(body["profile"]),
 				EvictionPolicy: policy, PlacementKind: "node_pool", NodePoolID: fmt.Sprint(body["node_pool_id"]),
 				CreatedAt: "2026-12-26T10:00:00.000Z"}
+			if !api.oldPlatform {
+				cache.MemberCount = 2
+				if v, ok := body["member_count"].(float64); ok {
+					cache.MemberCount = int64(v)
+				}
+			}
 			api.caches[cache.ID] = cache
 			reply(w, begin(cache, "create", "creating"))
+			return
+		}
+		if r.URL.Path == "/v1/redis" {
+			items := []client.Redis{}
+			for _, cache := range api.caches {
+				items = append(items, *cache)
+			}
+			reply(w, map[string]any{"items": items})
 			return
 		}
 		parts := strings.SplitN(strings.TrimPrefix(r.URL.Path, "/v1/redis/"), "/", 2)
@@ -114,6 +143,12 @@ func newRedisServer(t *testing.T) (*httptest.Server, *redisAPI) {
 			reply(w, cache)
 		case "GET tls/ca":
 			reply(w, client.RedisCACertificate{PEM: "test-ca"})
+		case "POST upgrade":
+			if cache.MemberCount != 1 || body["member_count"] != float64(2) {
+				fail(w, http.StatusConflict, "ALREADY_EXISTS", "member_count: the cache is already highly available")
+				return
+			}
+			reply(w, begin(cache, "upgrade", "updating"))
 		case "POST credentials/rotate":
 			reply(w, begin(cache, "rotate", "rotating"))
 		case "POST credentials/reveal":
@@ -159,6 +194,7 @@ func (api *redisAPI) checkEmpty(_ *terraform.State) error {
 
 func TestAccRedis(t *testing.T) {
 	server, api := newRedisServer(t)
+	api.oldPlatform = true
 	const name = "vappcloud_redis.cache"
 	action := func(want plancheck.ResourceActionType) resource.ConfigPlanChecks {
 		return resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(name, want)}}
@@ -213,5 +249,105 @@ func TestAccRedisFailedCreateIsKept(t *testing.T) {
 			Config:      redisConfig(server.URL, "sessions", ""),
 			ExpectError: regexp.MustCompile(`(?s)POOL_REFUSED.*node pool not found`),
 		}},
+	})
+}
+
+func TestAccRedisCopies(t *testing.T) {
+	server, api := newRedisServer(t)
+	const name = "vappcloud_redis.cache"
+	action := func(want plancheck.ResourceActionType) resource.ConfigPlanChecks {
+		return resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(name, want)}}
+	}
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: providerFactories(),
+		CheckDestroy:             api.checkEmpty,
+		Steps: []resource.TestStep{
+			{Config: redisConfig(server.URL, "sessions", "member_count = 3"), ExpectError: regexp.MustCompile(`member_count`)},
+			{
+				Config: redisConfig(server.URL, "sessions", "member_count = 1"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "member_count", "1"),
+					resource.TestCheckResourceAttr(name, "host", "sessions.cache.internal"),
+					resource.TestCheckResourceAttr(name, "members.#", "1"),
+					resource.TestCheckResourceAttr(name, "sentinels.#", "0"),
+					resource.TestCheckNoResourceAttr(name, "sentinel_port"),
+				),
+			},
+			{Config: redisConfig(server.URL, "sessions", "member_count = 1"), PlanOnly: true},
+			// Removing the number keeps the copies.
+			{Config: redisConfig(server.URL, "sessions", ""), PlanOnly: true},
+			{
+				Config:           redisConfig(server.URL, "sessions", "member_count = 2"),
+				ConfigPlanChecks: action(plancheck.ResourceActionUpdate),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "member_count", "2"),
+					resource.TestCheckResourceAttr(name, "host", "a.cache.internal"),
+					resource.TestCheckResourceAttr(name, "members.#", "2"),
+					resource.TestCheckResourceAttr(name, "sentinels.#", "3"),
+					resource.TestCheckResourceAttr(name, "sentinel_port", "26379"),
+					resource.TestCheckResourceAttr(name, "sentinel_group", "cache"),
+					resource.TestCheckResourceAttr(name, "password", "generated-1"),
+				),
+			},
+			{
+				ResourceName: name, ImportState: true, ImportStateVerify: true,
+				ImportStateIdFunc:       accountScopedImportID(name),
+				ImportStateVerifyIgnore: []string{"password", "timeouts"},
+			},
+			{
+				Config:           redisConfig(server.URL, "sessions", "member_count = 1"),
+				ConfigPlanChecks: action(plancheck.ResourceActionDestroyBeforeCreate),
+				Check:            resource.TestCheckResourceAttr(name, "member_count", "1"),
+			},
+			{
+				// Both changes in one apply.
+				Config: redisConfig(server.URL, "sessions", "member_count = 2\n  password_version = 1"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "member_count", "2"),
+					resource.TestCheckResourceAttr(name, "password", "generated-3"),
+				),
+			},
+		},
+	})
+}
+
+func TestAccRedisCopiesOnOldPlatform(t *testing.T) {
+	server, api := newRedisServer(t)
+	api.oldPlatform = true
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: providerFactories(),
+		CheckDestroy:             api.checkEmpty,
+		Steps: []resource.TestStep{
+			{
+				Config:      redisConfig(server.URL, "sessions", "member_count = 2"),
+				ExpectError: regexp.MustCompile(`The platform ignored member_count`),
+			},
+			{
+				Config: redisConfig(server.URL, "sessions", ""),
+				Check:  resource.TestCheckResourceAttr("vappcloud_redis.cache", "member_count", "1"),
+			},
+			{Config: redisConfig(server.URL, "sessions", ""), PlanOnly: true},
+		},
+	})
+}
+
+// Credentials that lost access get 404 for everything: the cache must stay in the state.
+func TestAccRedisHiddenAccountKeepsState(t *testing.T) {
+	server, api := newRedisServer(t)
+	hide := func(hidden bool) func() {
+		return func() {
+			api.mu.Lock()
+			defer api.mu.Unlock()
+			api.hidden = hidden
+		}
+	}
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: providerFactories(),
+		CheckDestroy:             api.checkEmpty,
+		Steps: []resource.TestStep{
+			{Config: redisConfig(server.URL, "sessions", "")},
+			{PreConfig: hide(true), Config: redisConfig(server.URL, "sessions", ""), ExpectError: regexp.MustCompile(`Unable to read`)},
+			{PreConfig: hide(false), Config: redisConfig(server.URL, "sessions", ""), PlanOnly: true},
+		},
 	})
 }
