@@ -22,11 +22,14 @@ import (
 // that changes its state on its own, settings and rules that outlive it, and a
 // VMM that the platform watches because the storage runs there.
 type monitoringAPI struct {
-	mu       sync.Mutex
-	seq      int
-	reads    int
-	puts     int
-	fail     bool
+	mu    sync.Mutex
+	seq   int
+	reads int
+	puts  int
+	fail  bool
+	// joining is how many looks at the pool pass until its server is ready; -1 for a pool that never has room.
+	joining  int
+	attempts int
 	storage  *client.MonitoringStorage
 	settings client.MonitoringSettings
 	vmms     []client.MonitoringVMM
@@ -51,6 +54,15 @@ func newMonitoringServer(t *testing.T) (*httptest.Server, *monitoringAPI) {
 		}
 		if r.URL.Path == "/v1/accounts/acc_net" {
 			reply(w, client.Account{ID: "acc_net", Name: "net", NumericID: 7})
+			return
+		}
+		if r.URL.Path == "/v2/node-pools/pool-new" {
+			ready := api.joining <= 1
+			if api.joining > 0 {
+				api.joining--
+			}
+			reply(w, map[string]any{"id": "pool-new", "limits": map[string]any{"min": 1}, "members": []any{map[string]any{"id": "m",
+				"conditions": []any{map[string]any{"type": "LAUNCHED", "status": true}, map[string]any{"type": "READY", "status": ready}}}}})
 			return
 		}
 		route, ok := strings.CutPrefix(r.URL.Path, "/v1/telemetry/accounts/7/")
@@ -126,6 +138,11 @@ func newMonitoringServer(t *testing.T) (*httptest.Server, *monitoringAPI) {
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			if body.NodePoolID == "" {
 				body.NodePoolID = "pool-auto"
+			}
+			api.attempts++
+			if body.NodePoolID == "pool-new" && api.joining != 0 {
+				refuse(w, http.StatusConflict, "ABORTED", "The selected node pool cannot host Telemetry Storage.")
+				return
 			}
 			api.seq++
 			api.reads = 0
@@ -286,6 +303,29 @@ func TestAccMonitoringCreateProblems(t *testing.T) {
 				PreConfig: api.set(func() { api.fail = false }),
 				Config:    monitoringConfig(server.URL, "deletion_protection = false", ""),
 				Check:     resource.TestCheckResourceAttr("vappcloud_monitoring.main", "status", "ready"),
+			},
+		},
+	})
+}
+
+func TestAccMonitoringWaitsForItsPool(t *testing.T) {
+	server, api := newMonitoringServer(t)
+	config := monitoringConfig(server.URL, "deletion_protection = false\n  node_pool_id = \"pool-new\"", "")
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: providerFactories(),
+		CheckDestroy:             api.checkEmpty,
+		Steps: []resource.TestStep{
+			// A full pool that is simply too small fails after one more try.
+			{PreConfig: api.set(func() { api.joining = -1 }), Config: config, ExpectError: regexp.MustCompile(`cannot host Telemetry`)},
+			{
+				PreConfig: api.set(func() {
+					if api.attempts != 2 {
+						t.Errorf("%d attempts for a pool without room, want 2", api.attempts)
+					}
+					api.joining = 4
+				}),
+				Config: config,
+				Check:  resource.TestCheckResourceAttr("vappcloud_monitoring.main", "status", "ready"),
 			},
 		},
 	})

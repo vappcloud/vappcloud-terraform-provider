@@ -174,6 +174,27 @@ func (r *monitoringResource) saveSettings(ctx context.Context, account int64, pl
 	return true
 }
 
+// poolStillFilling tells whether the chosen pool has fewer ready servers than it always keeps.
+func (r *monitoringResource) poolStillFilling(ctx context.Context, accountID string, poolID types.String) bool {
+	if poolID.IsNull() || poolID.IsUnknown() {
+		return false
+	}
+	var pool client.NodePool
+	endpoint := "/v2/node-pools/" + client.Escape(poolID.ValueString()) + "?" + url.Values{"account_id": {accountID}}.Encode()
+	if err := r.client.Do(ctx, http.MethodGet, endpoint, nil, &pool, ""); err != nil || pool.Deleting || pool.Limits.Min == nil {
+		return false
+	}
+	ready := int64(0)
+	for _, member := range pool.Members {
+		for _, condition := range member.Conditions {
+			if condition.Type == "READY" && condition.Status {
+				ready++
+			}
+		}
+	}
+	return ready < *pool.Limits.Min
+}
+
 func (r *monitoringResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var plan monitoringResourceModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
@@ -208,7 +229,22 @@ func (r *monitoringResource) Create(ctx context.Context, req resource.CreateRequ
 		payload["node_pool_id"] = plan.NodePoolID.ValueString()
 	}
 	var created client.MonitoringStorage
-	if err := r.client.Do(ctx, http.MethodPost, monitoringPath(account, "destination"), payload, &created, key); err != nil {
+	err = r.client.Do(ctx, http.MethodPost, monitoringPath(account, "destination"), payload, &created, key)
+	// A pool that was created in the same apply has no room until its servers have joined.
+	last := false
+	for deadline := time.Now().Add(timeout); client.IsVersionConflict(err) && time.Now().Before(deadline) && !last; {
+		// A server can join between the refusal and this look at the pool, so a full pool gets one more try.
+		last = !r.poolStillFilling(ctx, accountID, plan.NodePoolID)
+		select {
+		case <-ctx.Done():
+		case <-time.After(monitoringPollInterval):
+		}
+		if key = createMutationKey(&resp.Diagnostics, "vappcloud_monitoring.create"); resp.Diagnostics.HasError() {
+			return
+		}
+		err = r.client.Do(ctx, http.MethodPost, monitoringPath(account, "destination"), payload, &created, key)
+	}
+	if err != nil {
 		addMutationDiagnostic(&resp.Diagnostics, "create monitoring", err)
 		return
 	}
