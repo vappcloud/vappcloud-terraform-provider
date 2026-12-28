@@ -1,0 +1,1 @@
+terraform import vappcloud_mail_address.sales account_example/address_example

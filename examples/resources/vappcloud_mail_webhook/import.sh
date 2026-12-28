@@ -1,0 +1,1 @@
+terraform import vappcloud_mail_webhook.shop account_example/webhook_example

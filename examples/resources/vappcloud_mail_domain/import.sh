@@ -1,0 +1,1 @@
+terraform import vappcloud_mail_domain.example account_example/domain_example
