@@ -1,0 +1,1 @@
+terraform import vappcloud_mail_app.shop account_example/app_example

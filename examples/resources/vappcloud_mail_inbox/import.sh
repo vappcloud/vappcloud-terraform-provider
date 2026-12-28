@@ -1,0 +1,1 @@
+terraform import vappcloud_mail_inbox.anna account_example/inbox_example

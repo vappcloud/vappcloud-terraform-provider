@@ -1,0 +1,1 @@
+New resources for Managed Mail: `vappcloud_mail` (the mail server, its settings and relay), `vappcloud_mail_domain`, `vappcloud_mail_catch_all`, `vappcloud_mail_inbox`, `vappcloud_mail_address`, `vappcloud_mail_app` and `vappcloud_mail_webhook`.
