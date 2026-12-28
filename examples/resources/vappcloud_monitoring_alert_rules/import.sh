@@ -1,0 +1,1 @@
+terraform import vappcloud_monitoring_alert_rules.all account_example

@@ -1,0 +1,1 @@
+New resources for monitoring: `vappcloud_monitoring` (the account's storage of metrics and logs), `vappcloud_monitoring_vmm` (switches it on for one VMM) and `vappcloud_monitoring_alert_rules` (all alert rules of the account).
