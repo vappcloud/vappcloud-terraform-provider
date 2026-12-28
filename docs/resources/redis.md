@@ -43,6 +43,7 @@ output "redis_password" {
 ### Optional
 
 - `eviction_policy` (String) What happens when the cache is full, such as `allkeys-lru` or `noeviction`. Unset uses the platform's recommended policy. Changing it replaces the cache.
+- `member_count` (Number) Number of copies: `1` runs on one worker; `2` is highly available and needs three ready workers in the pool. Unset uses the platform's default. Going from 1 to 2 keeps the password but **starts with an empty cache**, and clients must then connect through `sentinels`. Going from 2 to 1 replaces the cache.
 - `password_version` (Number) Change this number to get a new generated password. The cache restarts and the old password stops working.
 - `timeouts` (Attributes) (see [below for nested schema](#nestedatt--timeouts))
 
@@ -53,8 +54,12 @@ output "redis_password" {
 - `engine_version` (String) Engine version the cache runs.
 - `host` (String) Private DNS name to connect to; also the TLS server name.
 - `id` (String) Opaque public resource identifier.
+- `members` (List of String) Private DNS names of the copies.
 - `password` (String, Sensitive) Generated password. The platform shows each password once, so the provider reads it when it is created or changed and keeps it in the state; protect the state accordingly. Null after import: set or change `password_version` to get a new one. Reading it needs `redis:RevealPassword`.
 - `port` (Number) TLS port.
+- `sentinel_group` (String) Group name to ask the Sentinels for; null with one copy.
+- `sentinel_port` (Number) TLS port of the Sentinels; null with one copy.
+- `sentinels` (List of String) Private DNS names of the Sentinels of a cache with two copies; empty with one. Clients ask a Sentinel for the current primary, with the same user name, password and TLS.
 - `status` (String) Cache status, such as `ready` or `unavailable`.
 - `username` (String) User name to connect with.
 

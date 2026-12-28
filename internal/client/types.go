@@ -496,6 +496,8 @@ type Redis struct {
 	NodePoolID        string           `json:"nodePoolId"`
 	PoolState         string           `json:"poolState"`
 	PoolMessage       string           `json:"poolMessage"`
+	// MemberCount is absent on platforms that only run single caches.
+	MemberCount int64 `json:"memberCount"`
 }
 
 type RedisEngine struct {
@@ -504,9 +506,13 @@ type RedisEngine struct {
 }
 
 type RedisConnection struct {
-	Host     string `json:"host"`
-	Port     int64  `json:"port"`
-	Username string `json:"username"`
+	Host          string   `json:"host"`
+	Port          int64    `json:"port"`
+	Username      string   `json:"username"`
+	Members       []string `json:"members"`
+	Sentinels     []string `json:"sentinels"`
+	SentinelPort  int64    `json:"sentinelPort"`
+	SentinelGroup string   `json:"sentinelGroup"`
 }
 
 type RedisOperation struct {
