@@ -3,9 +3,11 @@ package provider
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -29,6 +31,8 @@ type registryAPI struct {
 	repositories map[string]map[string]any
 	creates      []map[string]any
 	deletes      int
+	keys         []map[string]any // as stored, with the secret that no answer has
+	ownSecrets   bool             // an older platform, which ignores the secret of the caller
 }
 
 func (a *registryAPI) start(body map[string]any) {
@@ -74,6 +78,49 @@ func (a *registryAPI) save(body map[string]any) map[string]any {
 	return repo
 }
 
+func (a *registryAPI) serveKey(method, id string, body map[string]any, answer func(int, any), notFound, refused func(string)) {
+	shown := func(key map[string]any) map[string]any {
+		out := maps.Clone(key)
+		delete(out, "secret")
+		return out
+	}
+	switch method {
+	case http.MethodGet:
+		items := []map[string]any{}
+		for _, key := range a.keys {
+			items = append(items, shown(key))
+		}
+		answer(http.StatusOK, map[string]any{"items": items})
+	case http.MethodPost:
+		secret := fmt.Sprint(body["secret"])
+		for _, key := range a.keys {
+			if fmt.Sprint(key["secret"])[:8] == secret[:8] {
+				refused("secret: another key starts with the same 8 characters; use a new value")
+				return
+			}
+		}
+		a.seq++
+		created := time.Now().UTC()
+		key := map[string]any{"id": fmt.Sprintf("key-%d", a.seq), "name": body["name"], "access": body["access"], "secret": secret,
+			"createdAt": created.Format(time.RFC3339Nano), "expiresAt": created.AddDate(0, 0, int(body["days"].(float64))).Add(-time.Second).Format(time.RFC3339Nano)}
+		a.keys = append(a.keys, key)
+		out := map[string]any{"key": shown(key)}
+		if a.ownSecrets {
+			out["secret"] = "made by the platform"
+		}
+		answer(http.StatusOK, out)
+	case http.MethodDelete:
+		for i, key := range a.keys {
+			if "/"+fmt.Sprint(key["id"]) == id {
+				a.keys = slices.Delete(a.keys, i, i+1)
+				answer(http.StatusOK, map[string]any{})
+				return
+			}
+		}
+		notFound("access key not found")
+	}
+}
+
 func newRegistryServer(t *testing.T) (*httptest.Server, *registryAPI) {
 	t.Helper()
 	previous := registryPollInterval
@@ -105,7 +152,8 @@ func newRegistryServer(t *testing.T) (*httptest.Server, *registryAPI) {
 			return
 		}
 		name, isRepository := strings.CutPrefix(r.URL.Path, "/v1/registry/repositories")
-		if !isRepository {
+		keyID, isKey := strings.CutPrefix(r.URL.Path, "/v1/registry/keys")
+		if !isRepository && !isKey {
 			switch r.Method {
 			case http.MethodGet:
 				api.advance()
@@ -141,6 +189,10 @@ func newRegistryServer(t *testing.T) (*httptest.Server, *registryAPI) {
 		}
 		if api.registry["status"] != "ready" {
 			refused("the registry is not ready")
+			return
+		}
+		if isKey {
+			api.serveKey(r.Method, keyID, body, answer, notFound, refused)
 			return
 		}
 		name = strings.TrimPrefix(name, "/")
@@ -418,13 +470,20 @@ resource "vappcloud_registry_repository" "x" {
 	registry := func(gib int) string {
 		return fmt.Sprintf("\nresource \"vappcloud_registry\" \"x\" {\n  account_id  = \"acc_net\"\n  vmm_id      = \"vmm-a\"\n  storage_gb = %d\n}", gib)
 	}
+	key := func(access string, days int, secret string) string {
+		return registryKeyConfig(`"acc_net"`, access, days, secret, 1, "")
+	}
 	cases := map[string]struct{ config, err string }{
-		"disk too small":    {registry(9), `between 10 and 2048`},
-		"disk too large":    {registry(2049), `between 10 and 2048`},
-		"capital letters":   {repository("Team", "npm", 0), `lowercase letters`},
-		"the Docker proxy":  {repository("docker", "npm", 0), `none of`},
-		"unknown format":    {repository("team", "maven", 0), `must be one of`},
-		"too many versions": {repository("team", "npm", 1001), `between 0 and 1000`},
+		"key secret by hand":     {key("read", 30, "0f1e2d3c_00000000000000000000000000000000"), `Invalid secret`},
+		"key secret too short":   {key("read", 30, "0f1e2d3c"), `Invalid secret`},
+		"key access":             {key("admin", 30, registrySecretA), `must be one of`},
+		"key valid for too long": {key("read", 366, registrySecretA), `between 1 and 365`},
+		"disk too small":         {registry(9), `between 10 and 2048`},
+		"disk too large":         {registry(2049), `between 10 and 2048`},
+		"capital letters":        {repository("Team", "npm", 0), `lowercase letters`},
+		"the Docker proxy":       {repository("docker", "npm", 0), `none of`},
+		"unknown format":         {repository("team", "maven", 0), `must be one of`},
+		"too many versions":      {repository("team", "npm", 1001), `between 0 and 1000`},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -432,6 +491,122 @@ resource "vappcloud_registry_repository" "x" {
 				ProtoV6ProviderFactories: providerFactories(),
 				Steps: []resource.TestStep{{
 					Config: acceptanceProviderBlock("http://127.0.0.1:1") + tc.config, PlanOnly: true, ExpectError: regexp.MustCompile(tc.err),
+				}},
+			})
+		})
+	}
+}
+
+const (
+	registryAccountRef = "vappcloud_registry.main.account_id"
+	registrySecretA    = "0f1e2d3c_00112233445566778899aabbccddeeff"
+	registrySecretB    = "4b5a6978_ffeeddccbbaa99887766554433221100"
+)
+
+func registryKeyConfig(account, access string, days int, secret string, version int, extra string) string {
+	return fmt.Sprintf(`
+resource "vappcloud_registry_access_key" "ci" {
+  account_id        = %s
+  name              = "build-server"
+  access            = %q
+  expires_in_days   = %d
+  secret_wo         = %q
+  secret_wo_version = %d
+  %s
+}`, account, access, days, secret, version, extra)
+}
+
+func TestAccRegistryAccessKey(t *testing.T) {
+	server, api := newRegistryServer(t)
+	const name = "vappcloud_registry_access_key.ci"
+	config := func(access, secret string, version int, extra string) string {
+		return registryConfig(server.URL, "vmm-a", 50, unprotected) + registryKeyConfig(registryAccountRef, access, 90, secret, version, extra)
+	}
+	action := func(want plancheck.ResourceActionType) resource.ConfigPlanChecks {
+		return resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(name, want)}}
+	}
+	onlySecret := func(want string) resource.TestCheckFunc {
+		return func(state *terraform.State) error {
+			api.mu.Lock()
+			defer api.mu.Unlock()
+			if len(api.keys) != 1 || api.keys[0]["secret"] != want {
+				return fmt.Errorf("want one key with the secret of the configuration, got %d keys", len(api.keys))
+			}
+			if stored := fmt.Sprint(state.RootModule().Resources[name].Primary.Attributes); strings.Contains(stored, want[:8]) || strings.Contains(stored, want[9:]) {
+				return fmt.Errorf("the secret is in the state")
+			}
+			return nil
+		}
+	}
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: providerFactories(),
+		CheckDestroy: func(_ *terraform.State) error {
+			if len(api.keys) != 0 {
+				return fmt.Errorf("%d keys remain", len(api.keys))
+			}
+			return nil
+		},
+		Steps: []resource.TestStep{
+			{Config: config("publish", registrySecretA, 1, ""), Check: resource.ComposeAggregateTestCheckFunc(
+				onlySecret(registrySecretA), resource.TestCheckNoResourceAttr(name, "secret_wo"), resource.TestCheckResourceAttrSet(name, "expires_at"))},
+			// A new secret alone does nothing: Terraform cannot see it.
+			{Config: config("publish", registrySecretB, 1, ""), PlanOnly: true},
+			{ResourceName: name, ImportState: true, ImportStateIdFunc: accountScopedImportID(name), ImportStateVerify: true,
+				ImportStateVerifyIgnore: []string{"secret_wo_version"}},
+			{Config: config("publish", registrySecretB, 2, "lifecycle { create_before_destroy = true }"),
+				ConfigPlanChecks: action(plancheck.ResourceActionCreateBeforeDestroy), Check: onlySecret(registrySecretB)},
+			{Config: config("read", registrySecretB, 2, ""), ConfigPlanChecks: action(plancheck.ResourceActionDestroyBeforeCreate), Check: onlySecret(registrySecretB)},
+			// Deleted in the Console: the next apply creates it again.
+			{PreConfig: api.with(func() { api.keys = nil }), Config: config("read", registrySecretB, 2, ""),
+				ConfigPlanChecks: action(plancheck.ResourceActionCreate), Check: onlySecret(registrySecretB)},
+			// An expired key only warns; it is not replaced with the same secret by itself.
+			{PreConfig: api.with(func() { api.keys[0]["expired"] = true }), Config: config("read", registrySecretB, 2, ""), PlanOnly: true},
+		},
+	})
+}
+
+// Bringing an existing key under Terraform must not replace it, or its secret would stop working.
+func TestAccRegistryAccessKeyTakeOver(t *testing.T) {
+	server, api := newRegistryServer(t)
+	created := time.Now().UTC()
+	key := registryKeyConfig(registryAccountRef, "read", 30, registrySecretA, 1, "")
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: providerFactories(),
+		Steps: []resource.TestStep{
+			{Config: registryConfig(server.URL, "vmm-a", 50, unprotected)},
+			{
+				PreConfig: api.with(func() {
+					api.keys = []map[string]any{{"id": "key-old", "name": "build-server", "access": "read", "secret": registrySecretA,
+						"createdAt": created.Format(time.RFC3339Nano), "expiresAt": created.Add(30*24*time.Hour - time.Second).Format(time.RFC3339Nano)}}
+				}),
+				Config: registryConfig(server.URL, "vmm-a", 50, unprotected) + key + `
+import {
+  to = vappcloud_registry_access_key.ci
+  id = "acc_net/key-old"
+}`,
+				Check: resource.TestCheckResourceAttr("vappcloud_registry_access_key.ci", "id", "key-old"),
+			},
+			{Config: registryConfig(server.URL, "vmm-a", 50, unprotected) + key, PlanOnly: true},
+		},
+	})
+}
+
+func TestAccRegistryAccessKeyRefused(t *testing.T) {
+	for name, tc := range map[string]struct {
+		prepare func(*registryAPI)
+		err     string
+	}{
+		"the secret is in use": {func(a *registryAPI) { a.keys = []map[string]any{{"id": "key-old", "secret": registrySecretA}} }, `(?s)same\s+8\s+characters.*choose\s+a\s+new\s+secret`},
+		"an older platform":    {func(a *registryAPI) { a.ownSecrets = true }, `did not take the secret`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			server, api := newRegistryServer(t)
+			tc.prepare(api)
+			resource.Test(t, resource.TestCase{
+				ProtoV6ProviderFactories: providerFactories(),
+				Steps: []resource.TestStep{{
+					Config:      registryConfig(server.URL, "vmm-a", 50, unprotected) + registryKeyConfig(registryAccountRef, "read", 30, registrySecretA, 1, ""),
+					ExpectError: regexp.MustCompile(tc.err),
 				}},
 			})
 		})
