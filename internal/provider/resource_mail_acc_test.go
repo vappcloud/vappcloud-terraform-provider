@@ -244,9 +244,10 @@ func (api *mailAPI) handleItem(method string, parts []string, body object, refus
 				value = object{"to": forwarding["to"], "keepCopy": forwarding["keep_copy"]}
 			}
 		}
-		if key != "account_id" && !(key == "dnsMode" && value == "") {
-			item[key] = value
+		if key == "account_id" || key == "dnsMode" && value == "" {
+			continue
 		}
+		item[key] = value
 	}
 	if item["unknownRecipients"] == "reject" {
 		item["catchAllAddress"] = ""

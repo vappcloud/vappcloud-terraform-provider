@@ -35,7 +35,8 @@ type mailDomainModel struct {
 func mailDomainSchema() schema.Schema {
 	replaceUnless := func(from, to, description string) planmodifier.String {
 		return stringplanmodifier.RequiresReplaceIf(func(_ context.Context, req planmodifier.StringRequest, resp *stringplanmodifier.RequiresReplaceIfFuncResponse) {
-			resp.RequiresReplace = !req.StateValue.IsNull() && !req.PlanValue.IsUnknown() && !(req.StateValue.ValueString() == from && req.PlanValue.ValueString() == to)
+			allowed := req.StateValue.ValueString() == from && req.PlanValue.ValueString() == to
+			resp.RequiresReplace = !allowed && !req.StateValue.IsNull() && !req.PlanValue.IsUnknown()
 		}, description, description)
 	}
 	return schema.Schema{

@@ -278,10 +278,11 @@ func (r *mailResource) saveSettings(ctx context.Context, plan, state, config *ma
 	}
 	stored := mailModel{AccountID: plan.AccountID}
 	mailSettingsToState(current, &stored)
-	if !(plan.Webmail.Equal(stored.Webmail) && plan.SpamLevel.Equal(stored.SpamLevel) && plan.SpamAction.Equal(stored.SpamAction) &&
+	unchanged := plan.Webmail.Equal(stored.Webmail) && plan.SpamLevel.Equal(stored.SpamLevel) && plan.SpamAction.Equal(stored.SpamAction) &&
 		plan.AllowedSenders.Equal(stored.AllowedSenders) && plan.BlockedSenders.Equal(stored.BlockedSenders) && plan.DefaultQuotaMiB.Equal(stored.DefaultQuotaMiB) &&
 		plan.DefaultDailyLimit.Equal(stored.DefaultDailyLimit) && plan.MaxMessageMiB.Equal(stored.MaxMessageMiB) && plan.PasswordMinLength.Equal(stored.PasswordMinLength) &&
-		plan.TrashDays.Equal(stored.TrashDays) && plan.LogDays.Equal(stored.LogDays) && plan.KeepDeletedDays.Equal(stored.KeepDeletedDays)) {
+		plan.TrashDays.Equal(stored.TrashDays) && plan.LogDays.Equal(stored.LogDays) && plan.KeepDeletedDays.Equal(stored.KeepDeletedDays)
+	if !unchanged {
 		wanted := client.MailSettings{Webmail: plan.Webmail.ValueBool(), SpamLevel: plan.SpamLevel.ValueString(), SpamAction: plan.SpamAction.ValueString(),
 			AllowedSenders: mailStrings(ctx, plan.AllowedSenders, diagnostics), BlockedSenders: mailStrings(ctx, plan.BlockedSenders, diagnostics),
 			DefaultQuotaBytes: client.Version(plan.DefaultQuotaMiB.ValueInt64() * mib), DefaultDailyLimit: plan.DefaultDailyLimit.ValueInt64(),
