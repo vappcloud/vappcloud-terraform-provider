@@ -25,6 +25,8 @@ type rendezvousAPI struct {
 	seq      int
 	reads    int
 	failNext bool
+	// hiccup reports an error once that the platform then gets over by itself.
+	hiccup bool
 	// moveOnce changes the revision between the read and the next delete, as a replica report does.
 	moveOnce bool
 	cluster  *client.RendezvousCluster
@@ -87,6 +89,14 @@ func newRendezvousServer(t *testing.T) (*httptest.Server, *rendezvousAPI) {
 		}
 		if r.Method == http.MethodGet {
 			api.reads++
+			if api.hiccup && api.cluster.Status == "RENDEZVOUS_STATE_PROVISIONING" {
+				api.hiccup = false
+				api.reads = 0
+				moment := *api.cluster
+				moment.Status, moment.LastErrorCode, moment.LastErrorMessage = "RENDEZVOUS_STATE_UNAVAILABLE", "PROVIDER_RECONCILE_FAILED", "no address yet"
+				reply(w, moment)
+				return
+			}
 			if api.reads == 3 {
 				switch {
 				case api.cluster.Status == "RENDEZVOUS_STATE_DELETING":
@@ -171,7 +181,8 @@ func TestAccRendezvous(t *testing.T) {
 			{Config: rendezvousConfig(server.URL, cloud+"\n  "+pool), ExpectError: regexp.MustCompile(`Invalid Attribute Combination`)},
 			{Config: rendezvousConfig(server.URL, cloud+"\n  replicas = 2"), ExpectError: regexp.MustCompile(`odd number`)},
 			{
-				Config: rendezvousConfig(server.URL, cloud),
+				PreConfig: api.set(func() { api.hiccup = true }),
+				Config:    rendezvousConfig(server.URL, cloud),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr(name, "status", "ready"),
 					resource.TestCheckResourceAttr(name, "replicas", "1"),
