@@ -1,0 +1,1 @@
+New `vappcloud_load_balancer` resource (`/v1/load-balancers`): public HTTPS load balancers on a node pool or in your cloud account, and private HTTP ones on your own devices, with listeners, ordered rules, health checks and traffic split.
