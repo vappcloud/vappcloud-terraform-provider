@@ -128,7 +128,8 @@ func (r *rendezvousResource) wait(ctx context.Context, account int64, deleting b
 			if status == "ready" && last.ReadyReplicaCount >= last.DesiredReplicaCount {
 				return last, nil
 			}
-			if status == "unavailable" && last.LastErrorCode != "" {
+			// Any other error is one the platform repeats by itself, such as an address the cloud did not assign yet.
+			if status == "unavailable" && last.LastErrorCode == "PROVISIONING_FAILED" {
 				return last, fmt.Errorf("%s: %s", last.LastErrorCode, last.LastErrorMessage)
 			}
 		}
