@@ -8,10 +8,12 @@ description: |-
 # Upgrade to v2
 
 Provider v2 removes durable bearer tokens and static automation identities.
-Choose exactly one temporary credential source:
+Choose one temporary credential source:
 
 - an Access Portal `AccessKeyId`, `SecretAccessKey`, and `SessionToken` triple;
-- `credential_process`, preferably `vappctl access credential-process`; or
+- a `vappctl` profile: run `vappctl login`, then an empty `provider "vappcloud" {}`
+  is enough;
+- `credential_process` with another command that prints the same JSON; or
 - `web_identity_token_file` with `role_arn` for CI.
 
 Every API request is SigV4 signed. Credentials remain provider configuration

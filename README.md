@@ -22,13 +22,13 @@ terraform {
 provider "vappcloud" {}
 ```
 
-Use one short-lived role credential source:
+Use one source of short-lived credentials:
 
 - Generate temporary credentials in the Access Portal and set
   `VAPPCLOUD_ACCESS_KEY_ID`, `VAPPCLOUD_SECRET_ACCESS_KEY`, and
   `VAPPCLOUD_SESSION_TOKEN` together.
-- Set `VAPPCLOUD_CREDENTIAL_PROCESS` to a command such as
-  `vappctl access credential-process --account-id <account-id> --role-arn <role-arn>`.
+- On your own computer run `vappctl login`. The provider then uses that profile and
+  needs no other setting; `VAPPCLOUD_PROFILE` chooses another one.
 - For CI, set `VAPPCLOUD_WEB_IDENTITY_TOKEN_FILE` and `VAPPCLOUD_ROLE_ARN`.
 
 The provider re-reads web identity tokens when refreshing and signs every API
