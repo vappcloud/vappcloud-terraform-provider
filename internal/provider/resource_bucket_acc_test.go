@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -35,6 +36,8 @@ type bucketAPI struct {
 	started   bool
 	off       bool
 	hasObject bool
+	keys      []client.BucketKey
+	issued    int
 }
 
 func newBucketServer(t *testing.T) (*httptest.Server, *bucketAPI) {
@@ -97,6 +100,19 @@ func newBucketServer(t *testing.T) (*httptest.Server, *bucketAPI) {
 			reply(w, client.BucketCreateResult{State: state, Bucket: name, Region: "eu-central-1"})
 			return
 		}
+		if id, ok := strings.CutPrefix(r.URL.Path, "/v1/object-storage/keys"); ok {
+			if r.Method == http.MethodGet {
+				listed := slices.Clone(api.keys)
+				for i := range listed {
+					listed[i].SecretKey = ""
+				}
+				reply(w, client.BucketKeyList{Keys: listed})
+				return
+			}
+			api.keys = slices.DeleteFunc(api.keys, func(key client.BucketKey) bool { return "/"+key.AccessKey == id })
+			reply(w, map[string]any{})
+			return
+		}
 		name, setting, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/v1/object-storage/buckets/"), "/")
 		bucket, ok := api.buckets[name]
 		if !ok {
@@ -109,6 +125,19 @@ func newBucketServer(t *testing.T) (*httptest.Server, *bucketAPI) {
 			return
 		}
 		switch r.Method + " " + setting {
+		case "POST keys":
+			api.issued++
+			key := client.BucketKey{AccessKey: fmt.Sprintf("vnd%017x", api.issued), SecretKey: fmt.Sprintf("secret-%d", api.issued),
+				Bucket: name, Mode: fmt.Sprint(body["mode"]), Name: fmt.Sprint(body["name"]), Status: "active"}
+			// The API keeps milliseconds.
+			if expires := fmt.Sprint(body["expires_at"]); expires != "" {
+				key.ExpiresAt = strings.TrimSuffix(expires, "Z") + ".000Z"
+			}
+			api.keys = append(api.keys, key)
+			answer := key
+			answer.Status = ""
+			reply(w, answer)
+			return
 		case "GET properties":
 			reply(w, client.BucketProperties{Region: "eu-central-1", ARN: "arn:aws:s3:::" + name, Tags: bucket.tags,
 				TagRevision: revision, TagsState: "configured", DefaultEncryption: bucket.encryption, Versioning: bucket.versioning})
@@ -141,6 +170,10 @@ func newBucketServer(t *testing.T) (*httptest.Server, *bucketAPI) {
 			if api.hasObject {
 				api.hasObject = false
 				fail(w, http.StatusConflict, "FAILED_PRECONDITION", "Bucket still contains objects.")
+				return
+			}
+			if slices.ContainsFunc(api.keys, func(key client.BucketKey) bool { return key.Bucket == name }) {
+				fail(w, http.StatusConflict, "FAILED_PRECONDITION", "Bucket still has access keys.")
 				return
 			}
 			delete(api.buckets, name)
@@ -292,4 +325,74 @@ func TestAccBucketStorageOff(t *testing.T) {
 			ExpectError: regexp.MustCompile(`Object Storage is not available`),
 		}},
 	})
+}
+
+func TestAccBucketAccessKey(t *testing.T) {
+	server, api := newBucketServer(t)
+	const name = "vappcloud_bucket_access_key.app"
+	config := func(mode, extra string) string {
+		return bucketConfig(server.URL, "app-files", "") + fmt.Sprintf(`
+resource "vappcloud_bucket_access_key" "app" {
+  account_id = vappcloud_bucket.files.account_id
+  bucket     = vappcloud_bucket.files.name
+  name       = "web app"
+  mode       = %q
+  %s
+}
+`, mode, extra)
+	}
+	action := func(want plancheck.ResourceActionType) resource.ConfigPlanChecks {
+		return resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(name, want)}}
+	}
+	const expires = `expires_at = "2099-06-30T00:00:00Z"`
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: providerFactories(),
+		// The bucket is refused while a key uses it, so this also checks the order.
+		CheckDestroy: api.checkEmpty,
+		Steps: []resource.TestStep{
+			{Config: config("write", ""), ExpectError: regexp.MustCompile(`read_only`)},
+			{Config: config("read_only", `expires_at = "2099-06-30"`), ExpectError: regexp.MustCompile(`Invalid time`)},
+			{
+				Config: config("read_write", ""),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "id", "vnd00000000000000001"),
+					resource.TestCheckResourceAttr(name, "access_key", "vnd00000000000000001"),
+					resource.TestCheckResourceAttr(name, "secret_key", "secret-1"),
+					resource.TestCheckNoResourceAttr(name, "expires_at"),
+				),
+			},
+			// The list has no secret: the state keeps it.
+			{Config: config("read_write", ""), PlanOnly: true},
+			{
+				Config:           config("read_only", expires),
+				ConfigPlanChecks: action(plancheck.ResourceActionDestroyBeforeCreate),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "secret_key", "secret-2"),
+					resource.TestCheckResourceAttr(name, "expires_at", "2099-06-30T00:00:00Z"),
+				),
+			},
+			{Config: config("read_only", expires), PlanOnly: true},
+			{
+				ResourceName: name, ImportState: true, ImportStateVerify: true,
+				ImportStateIdFunc:       accountScopedImportID(name),
+				ImportStateVerifyIgnore: []string{"secret_key"},
+			},
+			{
+				// A refusal is not a missing key: it must not leave the state.
+				PreConfig:   api.set(func() { api.off = true }),
+				Config:      config("read_only", expires),
+				ExpectError: regexp.MustCompile(`Unable to read the`),
+			},
+			{
+				// Deleted outside Terraform: created again.
+				PreConfig:        api.set(func() { api.off, api.keys = false, nil }),
+				Config:           config("read_only", expires),
+				ConfigPlanChecks: action(plancheck.ResourceActionCreate),
+				Check:            resource.TestCheckResourceAttr(name, "secret_key", "secret-3"),
+			},
+		},
+	})
+	if len(api.keys) != 0 {
+		t.Fatalf("%d keys remain", len(api.keys))
+	}
 }
