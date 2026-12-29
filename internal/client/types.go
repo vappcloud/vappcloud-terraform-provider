@@ -456,6 +456,13 @@ type NodePoolMember struct {
 	ZoneID   Version `json:"zoneId"`
 	DeviceID int64   `json:"deviceId"`
 	VMMID    string  `json:"vmmId"`
+	// Conditions such as READY, each true or false.
+	Conditions []NodePoolMemberCondition `json:"conditions"`
+}
+
+type NodePoolMemberCondition struct {
+	Type   string `json:"type"`
+	Status bool   `json:"status"`
 }
 
 type NodePoolZoneStatus struct {
