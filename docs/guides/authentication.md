@@ -17,13 +17,17 @@ VAPPCLOUD_SECRET_ACCESS_KEY=...
 VAPPCLOUD_SESSION_TOKEN=...
 ```
 
-For interactive automation, let `vappctl` obtain and renew those credentials:
+On your own computer, sign in once with `vappctl login`. The provider then signs
+with that profile and renews the credentials itself:
 
 ```hcl
 provider "vappcloud" {
-  credential_process = "vappctl access credential-process --account-id acc_example --role-arn arn:vapp:iam::123:role/AccountEditor"
+  # profile = "staging" # only when it is not the profile `default`
 }
 ```
+
+`credential_process` takes any other command that prints the same JSON as
+`vappctl sso credential-process --profile <profile>`.
 
 For GitHub Actions or another configured OIDC provider, configure
 `web_identity_token_file` and `role_arn`. The provider re-reads the token file
