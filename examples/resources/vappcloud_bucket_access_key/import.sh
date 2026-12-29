@@ -1,0 +1,1 @@
+terraform import vappcloud_bucket_access_key.app account_example/vnd0123456789abcdef0

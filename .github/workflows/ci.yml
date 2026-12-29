@@ -45,6 +45,11 @@ jobs:
         with:
           go-version: '1.26.12'
           cache: true
+      # Without it the tests ask HashiCorp for the newest version and download it themselves, which often times out.
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: 1.15.8
+          terraform_wrapper: false
       - run: go test -race ./...
       - run: go vet ./...
       - run: go build ./...

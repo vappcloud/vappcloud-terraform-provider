@@ -43,3 +43,19 @@ type BucketEncryption struct {
 	Algorithm string `json:"algorithm"`
 	Revision  string `json:"revision"`
 }
+
+// BucketKey is an S3 key of one bucket. Only the answer to its creation has
+// the secret.
+type BucketKey struct {
+	AccessKey string `json:"accessKey"`
+	SecretKey string `json:"secretKey"`
+	Bucket    string `json:"bucket"`
+	Mode      string `json:"mode"`
+	Name      string `json:"name"`
+	ExpiresAt string `json:"expiresAt"`
+	Status    string `json:"status"`
+}
+
+type BucketKeyList struct {
+	Keys []BucketKey `json:"keys"`
+}
