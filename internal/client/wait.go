@@ -34,7 +34,7 @@ func (c *Client) WaitOperation(ctx context.Context, operationID string, timeout 
 	if operationID == "" {
 		return Operation{State: "succeeded"}, nil
 	}
-	waitCtx, cancel := context.WithTimeout(ctx, timeout)
+	waitCtx, cancel := context.WithTimeout(Waiting(ctx), timeout)
 	defer cancel()
 	delay := time.Second
 	for {

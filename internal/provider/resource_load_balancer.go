@@ -523,7 +523,7 @@ func (r *loadBalancerResource) Create(ctx context.Context, req resource.CreateRe
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	ctx, cancel := context.WithTimeout(client.Waiting(ctx), timeout)
 	defer cancel()
 	account := plan.AccountID.ValueString()
 	payload := map[string]any{"account_id": account, "name": plan.Name.ValueString(),
@@ -597,7 +597,7 @@ func (r *loadBalancerResource) Update(ctx context.Context, req resource.UpdateRe
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	ctx, cancel := context.WithTimeout(client.Waiting(ctx), timeout)
 	defer cancel()
 	account, id := state.AccountID.ValueString(), state.ID.ValueString()
 	setResourceIdentity(ctx, resp.Identity, id, account, &resp.Diagnostics)
@@ -643,7 +643,7 @@ func (r *loadBalancerResource) Delete(ctx context.Context, req resource.DeleteRe
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	ctx, cancel := context.WithTimeout(client.Waiting(ctx), timeout)
 	defer cancel()
 	account, id := state.AccountID.ValueString(), state.ID.ValueString()
 	var deleted client.LoadBalancerMutation

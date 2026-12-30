@@ -75,7 +75,7 @@ func resolveVMM(ctx context.Context, c *client.Client, id string) (client.VMMRef
 // waitVolumeOperation follows an operation the device carries out. An
 // operation that needs attention may still recover, so only the timeout ends it.
 func waitVolumeOperation(ctx context.Context, c *client.Client, account int64, operation client.VolumeOperation, timeout time.Duration) error {
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	ctx, cancel := context.WithTimeout(client.Waiting(ctx), timeout)
 	defer cancel()
 	endpoint := "/v2/volume-operations/" + client.Escape(operation.ID) + "?" +
 		url.Values{"account_id": {strconv.FormatInt(account, 10)}}.Encode()

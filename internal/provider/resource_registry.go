@@ -172,7 +172,7 @@ func (r *registryResource) Create(ctx context.Context, req resource.CreateReques
 func (r *registryResource) wait(ctx context.Context, accountID string, timeout time.Duration,
 	done func(*client.Registry) (bool, error),
 ) (*client.Registry, error) {
-	waitCtx, cancel := context.WithTimeout(ctx, timeout)
+	waitCtx, cancel := context.WithTimeout(client.Waiting(ctx), timeout)
 	defer cancel()
 	var last *client.Registry
 	for {

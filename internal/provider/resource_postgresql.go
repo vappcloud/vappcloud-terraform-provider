@@ -208,7 +208,7 @@ func (r *postgresqlResource) find(ctx context.Context, accountID, id string) (cu
 // wait polls the database until the operation ends. The database is the only
 // place its operations can be read.
 func (r *postgresqlResource) wait(ctx context.Context, accountID, id, operationID string, timeout time.Duration) (client.Postgres, error) {
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	ctx, cancel := context.WithTimeout(client.Waiting(ctx), timeout)
 	defer cancel()
 	var last client.Postgres
 	for {

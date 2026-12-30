@@ -270,7 +270,7 @@ func (r *bucketResource) Create(ctx context.Context, req resource.CreateRequest,
 // waitBucket waits for the platform to start the storage service, which the
 // first bucket of an account needs, and to create the bucket in it.
 func (r *bucketResource) waitBucket(ctx context.Context, accountID, name string, timeout time.Duration) error {
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	ctx, cancel := context.WithTimeout(client.Waiting(ctx), timeout)
 	defer cancel()
 	state := "unknown"
 	for {
