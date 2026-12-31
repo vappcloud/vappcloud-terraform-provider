@@ -50,7 +50,7 @@ func TestReadOfGoneResourceKeepsIdentity(t *testing.T) {
 		values := map[string]tftypes.Value{}
 		for name, attribute := range kind.AttributeTypes {
 			values[name] = tftypes.NewValue(attribute, nil)
-			if text, ok := set[name]; ok {
+			if text, ok := set[name]; ok && attribute.Is(tftypes.String) {
 				values[name] = tftypes.NewValue(tftypes.String, text)
 			}
 		}
