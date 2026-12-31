@@ -36,6 +36,7 @@ type bucketAPI struct {
 	started   bool
 	off       bool
 	hasObject bool
+	oneNode   bool
 	keys      []client.BucketKey
 	issued    int
 }
@@ -94,6 +95,7 @@ func newBucketServer(t *testing.T) (*httptest.Server, *bucketAPI) {
 			}
 			state := "available"
 			if !api.started {
+				api.oneNode = body["single_node"] == true
 				state, api.started, api.preparing[name] = "preparing", true, 2
 			}
 			api.buckets[name] = bucket
@@ -297,6 +299,38 @@ func TestAccBucket(t *testing.T) {
 			},
 		},
 	})
+}
+
+// The option counts when the storage service starts, and changes nothing later.
+func TestAccBucketOnOneNode(t *testing.T) {
+	for want, option := range map[bool]string{true: "single_node = true", false: ""} {
+		server, api := newBucketServer(t)
+		const name = "vappcloud_bucket.files"
+		resource.Test(t, resource.TestCase{
+			ProtoV6ProviderFactories: providerFactories(),
+			CheckDestroy:             api.checkEmpty,
+			Steps: []resource.TestStep{
+				{
+					Config: bucketConfig(server.URL, "app-files", option),
+					Check: func(*terraform.State) error {
+						api.mu.Lock()
+						defer api.mu.Unlock()
+						if api.oneNode != want {
+							return fmt.Errorf("storage on one node: %t, want %t", api.oneNode, want)
+						}
+						return nil
+					},
+				},
+				{Config: bucketConfig(server.URL, "app-files", option), PlanOnly: true},
+				{
+					Config: bucketConfig(server.URL, "app-files", "single_node = false"),
+					ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(name, plancheck.ResourceActionUpdate)}},
+					Check: resource.TestCheckResourceAttr(name, "single_node", "false"),
+				},
+			},
+		})
+	}
 }
 
 func TestAccBucketDoesNotTakeOverAnExistingOne(t *testing.T) {

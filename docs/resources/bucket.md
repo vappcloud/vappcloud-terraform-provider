@@ -3,12 +3,12 @@
 page_title: "vappcloud_bucket Resource - VAppCloud"
 subcategory: "Managed Resources"
 description: |-
-  An S3-compatible object storage bucket. The first bucket of an account also starts the account's storage service on a running member of one of its node pools (vappcloud_node_pool). Object Storage must be available to the account. A bucket is deleted only when it is empty: it holds no objects, old versions or unfinished uploads, and no access key or application uses it.
+  An S3-compatible object storage bucket. The first bucket of an account also starts the account's storage service in one of its node pools (vappcloud_node_pool): on four members, or on one with single_node. Object Storage must be available to the account. A bucket is deleted only when it is empty: it holds no objects, old versions or unfinished uploads, and no access key or application uses it.
 ---
 
 # vappcloud_bucket (Resource)
 
-An S3-compatible object storage bucket. The first bucket of an account also starts the account's storage service on a running member of one of its node pools (`vappcloud_node_pool`). Object Storage must be available to the account. A bucket is deleted only when it is empty: it holds no objects, old versions or unfinished uploads, and no access key or application uses it.
+An S3-compatible object storage bucket. The first bucket of an account also starts the account's storage service in one of its node pools (`vappcloud_node_pool`): on four members, or on one with `single_node`. Object Storage must be available to the account. A bucket is deleted only when it is empty: it holds no objects, old versions or unfinished uploads, and no access key or application uses it.
 
 ## Example Usage
 
@@ -37,6 +37,7 @@ resource "vappcloud_bucket" "files" {
 - `block_public_access` (Boolean) Refuse public access whatever the bucket policy says. Defaults to `true`. An account-wide block still applies when this is `false`.
 - `default_encryption` (String) Encryption of new objects: `none` (default) or `AES256`. `AES256` needs a region whose storage service has an encryption key.
 - `region` (String) Storage region. All buckets of an account share one region. Unset uses the account's region, or the platform's first one. Changing it replaces the bucket.
+- `single_node` (Boolean) Start the account's storage service on one node pool member instead of four. All objects are lost with that machine, so use it for tests. It counts only for the first bucket of an account; on a bucket that exists, or in an account that already has storage, it changes nothing.
 - `tags` (Map of String) Bucket tags, at most 50.
 - `timeouts` (Attributes) (see [below for nested schema](#nestedatt--timeouts))
 - `versioning` (Boolean) Keep old versions of changed and deleted objects. Turning it off keeps the versions that exist. Defaults to `false`.
