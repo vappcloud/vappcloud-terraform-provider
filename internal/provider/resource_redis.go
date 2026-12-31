@@ -188,7 +188,7 @@ func redisPath(id, action, accountID string) string {
 // waitRedis polls the cache until the operation ends. The cache is the only
 // place its operations can be read.
 func (r *redisResource) waitRedis(ctx context.Context, accountID, id, operationID string, timeout time.Duration) (client.Redis, error) {
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	ctx, cancel := context.WithTimeout(client.Waiting(ctx), timeout)
 	defer cancel()
 	var last client.Redis
 	for {

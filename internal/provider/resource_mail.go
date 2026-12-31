@@ -216,7 +216,7 @@ func (r *mailResource) get(ctx context.Context, accountID string) (*client.MailS
 
 // wait polls until the last change is done, or the service is gone when deleting.
 func (r *mailResource) wait(ctx context.Context, accountID, id string, deleting bool, timeout time.Duration) (*client.MailService, error) {
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	ctx, cancel := context.WithTimeout(client.Waiting(ctx), timeout)
 	defer cancel()
 	status, reason := "", ""
 	for {

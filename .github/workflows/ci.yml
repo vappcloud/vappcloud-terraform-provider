@@ -17,6 +17,11 @@ jobs:
         with:
           go-version: '1.26.12'
           cache: true
+      # The tests and the documentation would download the newest version themselves, which often fails.
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: 1.15.8
+          terraform_wrapper: false
       - name: Formatting
         shell: bash
         run: test -z "$(gofmt -l .)"
@@ -122,6 +127,11 @@ jobs:
         with:
           go-version: '1.26.12'
           cache: true
+      # The tests and the documentation would download the newest version themselves, which often fails.
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: 1.15.8
+          terraform_wrapper: false
       - uses: anchore/sbom-action/download-syft@v0
       - uses: goreleaser/goreleaser-action@v7
         with:

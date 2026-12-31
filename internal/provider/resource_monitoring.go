@@ -107,7 +107,7 @@ func monitoringStorage(ctx context.Context, c *client.Client, account int64) (cl
 
 // wait polls until the storage is ready, or gone when deleting.
 func (r *monitoringResource) wait(ctx context.Context, account int64, id string, deleting bool, timeout time.Duration) (client.MonitoringStorage, error) {
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	ctx, cancel := context.WithTimeout(client.Waiting(ctx), timeout)
 	defer cancel()
 	var last client.MonitoringStorage
 	for {

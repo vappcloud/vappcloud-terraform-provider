@@ -69,7 +69,7 @@ func (r *monitoringVMMResource) find(ctx context.Context, account int64, vmmID s
 
 // wait polls until monitoring is on, or gone from the VMM when deleting.
 func (r *monitoringVMMResource) wait(ctx context.Context, account int64, vmmID string, deleting bool, timeout time.Duration) (client.MonitoringVMM, error) {
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	ctx, cancel := context.WithTimeout(client.Waiting(ctx), timeout)
 	defer cancel()
 	var last client.MonitoringVMM
 	for {

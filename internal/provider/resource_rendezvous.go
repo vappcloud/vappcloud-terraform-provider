@@ -110,7 +110,7 @@ func rendezvousStatus(wire string) string {
 
 // wait polls until the service is ready with every replica, or gone when deleting.
 func (r *rendezvousResource) wait(ctx context.Context, account int64, deleting bool, timeout time.Duration) (client.RendezvousCluster, error) {
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	ctx, cancel := context.WithTimeout(client.Waiting(ctx), timeout)
 	defer cancel()
 	var last client.RendezvousCluster
 	for {

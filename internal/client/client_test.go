@@ -737,3 +737,50 @@ func TestIsVersionConflict(t *testing.T) {
 		}
 	}
 }
+
+// Seen on stage: a database came up, and the wait for it had ended with a run of unanswered reads.
+func TestAWaitOutlivesAPauseOfTheAPI(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch call := calls.Add(1); {
+		case r.URL.Path == "/v1/gone":
+			http.Error(w, `{"code":"NOT_FOUND","message":"gone"}`, http.StatusNotFound)
+		case call%2 == 1 && call < 20:
+			panic(http.ErrAbortHandler) // no answer at all
+		case call < 20:
+			w.WriteHeader(http.StatusServiceUnavailable)
+		default:
+			_, _ = w.Write([]byte(`{"state":"ready"}`))
+		}
+	}))
+	defer server.Close()
+	c := newTestClient(t, server.URL)
+	c.sleep = func(ctx context.Context, _ time.Duration) error { return ctx.Err() }
+	read := func(ctx context.Context, path string) (string, error) {
+		var out struct {
+			State string `json:"state"`
+		}
+		err := c.Do(ctx, http.MethodGet, path, nil, &out, "")
+		return out.State, err
+	}
+
+	if _, err := read(context.Background(), "/v1/thing"); err == nil {
+		t.Fatal("a read outside a wait has to give up")
+	}
+	calls.Store(0)
+	if state, err := read(Waiting(context.Background()), "/v1/thing"); err != nil || state != "ready" {
+		t.Fatalf("state %q, error %v", state, err)
+	}
+	if _, err := read(Waiting(context.Background()), "/v1/gone"); !IsNotFound(err) {
+		t.Fatalf("an answer has to end the read at once: %v", err)
+	}
+	calls.Store(0)
+	ctx, cancel := context.WithCancel(Waiting(context.Background()))
+	cancel()
+	if _, err := read(ctx, "/v1/thing"); err == nil {
+		t.Fatal("the end of the wait has to end the read")
+	}
+	if err := c.Do(Waiting(context.Background()), http.MethodPost, "/v1/thing", map[string]any{}, nil, "key"); err == nil {
+		t.Fatal("a change is not repeated without end")
+	}
+}

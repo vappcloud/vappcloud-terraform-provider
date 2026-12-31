@@ -225,6 +225,14 @@ func (c *Client) SetHTTPClient(h *http.Client) {
 	c.http = h
 }
 
+type waitingKey struct{}
+
+// Waiting marks a context whose deadline is the limit of a wait. A read with it is repeated until that deadline when the
+// API does not answer or is overloaded: the platform works on, so a pause of the API must not end the wait.
+func Waiting(ctx context.Context) context.Context {
+	return context.WithValue(ctx, waitingKey{}, true)
+}
+
 func (c *Client) Do(ctx context.Context, method, path string, body any, out any, idempotencyKey string) error {
 	var err error
 	var encoded []byte
@@ -240,7 +248,13 @@ func (c *Client) Do(ctx context.Context, method, path string, body any, out any,
 	}
 
 	refreshedCredentials := false
-	for attempt := 0; attempt < c.maxAttempts; attempt++ {
+	lastAttempt := func(attempt int) bool {
+		if !mutation && ctx.Value(waitingKey{}) != nil {
+			return false
+		}
+		return attempt == c.maxAttempts-1
+	}
+	for attempt := 0; attempt == 0 || !lastAttempt(attempt-1); attempt++ {
 		if c.limiter != nil {
 			if err := c.limiter.Wait(ctx); err != nil {
 				return fmt.Errorf("wait for VAppCloud API rate limit: %w", err)
@@ -297,7 +311,7 @@ func (c *Client) Do(ctx context.Context, method, path string, body any, out any,
 			tflog.Trace(ctx, "VAppCloud API transport error", map[string]any{
 				"method": method, "path": path, "attempt": attempt + 1,
 			})
-			if attempt == c.maxAttempts-1 {
+			if lastAttempt(attempt) {
 				return fmt.Errorf("VAppCloud API request failed: %w", doErr)
 			}
 			if err := c.sleep(ctx, c.backoff(attempt, 0)); err != nil {
@@ -341,7 +355,7 @@ func (c *Client) Do(ctx context.Context, method, path string, body any, out any,
 		if res.StatusCode == http.StatusUnauthorized && !c.refreshable {
 			return fmt.Errorf("VAppCloud temporary credentials were rejected; renew them through the Access Portal or vappctl: %w", apiErr)
 		}
-		if !apiErr.Retryable || attempt == c.maxAttempts-1 {
+		if !apiErr.Retryable || lastAttempt(attempt) {
 			return apiErr
 		}
 		if err := c.sleep(ctx, c.backoff(attempt, apiErr.RetryAfter)); err != nil {
