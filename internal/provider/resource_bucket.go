@@ -39,6 +39,7 @@ type bucketResourceModel struct {
 	Versioning        types.Bool        `tfsdk:"versioning"`
 	DefaultEncryption types.String      `tfsdk:"default_encryption"`
 	BlockPublicAccess types.Bool        `tfsdk:"block_public_access"`
+	SingleNode        types.Bool        `tfsdk:"single_node"`
 	Tags              types.Map         `tfsdk:"tags"`
 	ARN               types.String      `tfsdk:"arn"`
 	Endpoint          types.String      `tfsdk:"endpoint"`
@@ -54,7 +55,8 @@ func (r *bucketResource) Metadata(_ context.Context, req resource.MetadataReques
 func (r *bucketResource) Schema(ctx context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "An S3-compatible object storage bucket. The first bucket of an account also starts the " +
-			"account's storage service on a running member of one of its node pools (`vappcloud_node_pool`). Object " +
+			"account's storage service in one of its node pools (`vappcloud_node_pool`): on four members, or on one with " +
+			"`single_node`. Object " +
 			"Storage must be available to the account. A bucket is deleted only when it is empty: it holds no objects, " +
 			"old versions or unfinished uploads, and no access key or application uses it.",
 		Attributes: map[string]schema.Attribute{
@@ -90,6 +92,12 @@ func (r *bucketResource) Schema(ctx context.Context, _ resource.SchemaRequest, r
 				Optional: true, Computed: true, Default: booldefault.StaticBool(true),
 				MarkdownDescription: "Refuse public access whatever the bucket policy says. Defaults to `true`. An " +
 					"account-wide block still applies when this is `false`.",
+			},
+			"single_node": schema.BoolAttribute{
+				Optional: true,
+				MarkdownDescription: "Start the account's storage service on one node pool member instead of four. All objects " +
+					"are lost with that machine, so use it for tests. It counts only for the first bucket of an account; " +
+					"on a bucket that exists, or in an account that already has storage, it changes nothing.",
 			},
 			"tags": schema.MapAttribute{
 				Optional: true, ElementType: types.StringType,
@@ -237,6 +245,9 @@ func (r *bucketResource) Create(ctx context.Context, req resource.CreateRequest,
 		"versioning":          plan.Versioning.ValueBool(),
 		"default_encryption":  plan.DefaultEncryption.ValueString(),
 		"block_public_access": plan.BlockPublicAccess.ValueBool(),
+	}
+	if plan.SingleNode.ValueBool() {
+		payload["single_node"] = true
 	}
 	var created client.BucketCreateResult
 	if err := r.client.Do(ctx, http.MethodPost, "/v1/object-storage/buckets", payload, &created, key); err != nil {
